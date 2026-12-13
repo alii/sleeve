@@ -5,7 +5,7 @@
 //! that job's id. Its stop button captures that id and nothing else, so it can only ever stop
 //! the job it sits in.
 
-use rune::{El, Icon, Transition, col, el, row, spacer, text};
+use rune::{El, Icon, Transition, Tx, col, el, row, spacer, text};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit, Spinner};
 
 use crate::app::App;
@@ -263,7 +263,7 @@ fn log(job: &Job, k: &Kit) -> El {
     let copy = rune_kit::Button::new("Copy log")
         .variant(rune_kit::ButtonVariant::Ghost)
         .control_size(ControlSize::Small)
-        .on_press_tx(move |s: &mut App, tx| {
+        .on_press(move |s: &mut App, tx: &mut Tx| {
             if let Some(j) = s.jobs.get(id) {
                 tx.copy(j.log_text());
             }

@@ -1,6 +1,6 @@
 //! The panel on the right: the focused track's artwork and details.
 
-use rune::{El, col, el, row, spacer, text};
+use rune::{El, Tx, col, el, row, spacer, text};
 use rune_kit::Kit;
 
 use crate::app::App;
@@ -177,7 +177,7 @@ fn wave(s: &App, unanalysed: bool, size: Option<[f32; 2]>, k: &Kit) -> El {
         } else {
             rune::icon(if playing { &icons::PAUSE } else { &icons::PLAY }, 14.0).color(crate::ui::deck::screen_ink().alpha(0.9))
         })
-        .on_press_tx(|s: &mut App, tx| s.play_focused(None, tx));
+        .on_press(|s: &mut App, tx: &mut Tx| s.play_focused(None, tx));
     frame.child(row().w_full().h_full().center_y().pl(4.0).pr(8.0).gap(2.0).child(play).child(strip))
 }
 
@@ -252,7 +252,7 @@ fn cue_list(s: &App, r: rbl_index::Row, title: &str, key: &str, items: Vec<CueIt
             .help("Go to this cue")
             .child(row().w(28.0).center_y().child(mark))
             .child(text(when.clone()).font(k.ty.small.features("'tnum' 1")).color(c.text_base))
-            .on_press_tx(move |s: &mut App, tx| s.go_to_cue(&id, cue.position_ms, tx));
+            .on_press(move |s: &mut App, tx: &mut Tx| s.go_to_cue(&id, cue.position_ms, tx));
         let delete = rune_kit::IconButton::new(&icons::CLOSE)
             .variant(rune_kit::IconButtonVariant::GhostMuted)
             .label(format!("Delete {name}"))

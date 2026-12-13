@@ -1,7 +1,7 @@
 //! The update card at the foot of the sidebar. It shows only when there's something to say: a
 //! newer build downloading, ready to go in, or a problem getting it.
 
-use rune::{El, col, row, spacer, text};
+use rune::{El, Tx, col, row, spacer, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Spinner};
 
 use crate::app::App;
@@ -89,7 +89,7 @@ pub fn card(s: &App, k: &Kit) -> Option<El> {
                             Button::new("What's new")
                                 .variant(ButtonVariant::Ghost)
                                 .control_size(ControlSize::Small)
-                                .on_press_tx(move |_: &mut App, tx| {
+                                .on_press(move |_: &mut App, tx: &mut Tx| {
                                     let _ = tx.open_url(&format!("https://github.com/alii/sleeve/releases/tag/build-{build}"));
                                 })
                                 .build(k)
@@ -128,7 +128,7 @@ pub fn card(s: &App, k: &Kit) -> Option<El> {
                 Button::new("Download")
                     .variant(ButtonVariant::Outline)
                     .control_size(ControlSize::Small)
-                    .on_press_tx(|_: &mut App, tx| {
+                    .on_press(|_: &mut App, tx: &mut Tx| {
                         let _ = tx.open_url(crate::update::RELEASE_PAGE);
                     })
                     .build(k)
@@ -208,7 +208,7 @@ fn manual_card(m: &Manual, k: &Kit) -> El {
                     Button::new("Download")
                         .variant(ButtonVariant::Ghost)
                         .control_size(ControlSize::Small)
-                        .on_press_tx(|_: &mut App, tx| {
+                        .on_press(|_: &mut App, tx: &mut Tx| {
                             let _ = tx.open_url(crate::update::RELEASE_PAGE);
                         })
                         .build(k)
