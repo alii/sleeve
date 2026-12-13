@@ -128,6 +128,11 @@ pub fn head(s: &App, strip: &'static str, total_ms: f64, w: f32, h: f32, line: f
 
 /// Below this panel width the pads move to their own row under the title.
 const ONE_ROW_W: f32 = 860.0;
+/// Below this one the readouts get their own row too, or they'd run over the title and artwork.
+const TWO_ROW_W: f32 = 560.0;
+/// And below this, about what the smallest window leaves, the volume slider goes, leaving the
+/// mute button, and the grid tools lose the words between them.
+const SMALLEST_W: f32 = 340.0;
 
 pub fn build(s: &App, width: f32, k: &Kit) -> Option<El> {
     let (l, track) = (s.loaded()?, s.deck_row()?);
@@ -150,7 +155,9 @@ pub fn build(s: &App, width: f32, k: &Kit) -> Option<El> {
         .child(text(f.title.to_owned()).key("deck-title").font(k.ty.ui_medium).color(c.text_base).truncate())
         .child(text(f.artist.to_owned()).key("deck-artist").font(k.ty.small).color(c.text_muted).truncate());
 
-    let pads = (0..8).fold(row().key("deck-pads").gap(4.0), |r, slot| r.child(pad(slot, cues[slot], total_ms, k)));
+    // In the smallest window the pads narrow a little, so all eight fit after CUE.
+    let pad_w = ((width - 2.0 * crate::ui::tracks::INSET - 76.0) / 8.0).clamp(18.0, PAD.0);
+    let pads = (0..8).fold(row().key("deck-pads").gap(4.0), |r, slot| r.child(pad(slot, cues[slot], total_ms, pad_w, k)));
     let has_grid = !s.deck_beats().is_empty();
     let q = row()
         .key("deck-quantize")
@@ -197,11 +204,13 @@ pub fn build(s: &App, width: f32, k: &Kit) -> Option<El> {
     let grid_at = crate::deck::grid_pos(s.deck_beats(), pos * total_ms);
     let counter = col()
         .key("deck-grid-pos")
-        .w(64.0)
-        .items_end()
+        .w(68.0)
         .gap(1.0)
         .child(text(grid_at.map_or_else(|| "–".to_owned(), |g| format!("{}.{}", g.bar, g.beat))).font(k.ty.body_medium.features("'tnum' 1")).color(c.text_base))
         .child(text(grid_at.map_or_else(|| "no grid".to_owned(), |g| format!("{:.2} BPM", g.bpm))).font(k.ty.small.features("'tnum' 1")).color(c.text_faint));
+
+    // On a row of their own the readouts line up with the artwork's left edge.
+    let counter = if width < TWO_ROW_W { counter.items_start() } else { counter.w(64.0).items_end() };
 
     let elapsed = (pos * total_ms / 1000.0).max(0.0) as u32;
     let left = ((1.0 - pos) * total_ms / 1000.0).max(0.0) as u32;
@@ -212,7 +221,7 @@ pub fn build(s: &App, width: f32, k: &Kit) -> Option<El> {
         .child(text(format!("−{}", library::duration(left))).key("deck-left").font(k.ty.small.features("'tnum' 1")).color(c.text_faint));
 
     let clock = if s.player.fetching {
-        row().gap(6.0).center_y().child(rune_kit::Spinner::new().size(12.0).build(k)).child(text("Downloading from iCloud…").key("deck-fetching").font(k.ty.small).color(c.text_muted))
+        row().gap(6.0).center_y().child(rune_kit::Spinner::new().size(12.0).build(k)).child(text(if width < TWO_ROW_W { "Downloading…" } else { "Downloading from iCloud…" }).key("deck-fetching").font(k.ty.small).color(c.text_muted))
     } else if let Some(e) = &s.player.error {
         // Two lines, as the clock it stands in for: what happened, then the system's reason,
         // which can be long. The whole message is in the tooltip.
@@ -278,16 +287,29 @@ pub fn build(s: &App, width: f32, k: &Kit) -> Option<El> {
     let mem = k.interactive(mem).on_press(|s: &mut App| s.memory_cue());
     // Editing the grid, its tools take the place of the cue buttons.
     let controls = row().key("deck-controls").gap(12.0).center_y();
-    let controls = if editing { controls.child(grid_tools(s, k)) } else { controls.child(mem).child(pads) }.child(q).child(g);
-    // Narrow, an error's Try again button takes the grid counter's place.
-    let counter = (width >= ONE_ROW_W || s.player.error.is_none() || s.player.fetching).then_some(counter);
-    let readouts = row().gap(12.0).center_y().children(counter).child(clock).child(volume(s, k)).child(play).child(row().gap(0.0).child(locate).child(close));
+    let controls = if editing { controls.child(grid_tools(s, width, k)) } else { controls.child(mem).child(pads) };
+    // Narrow, an error's Try again button takes the grid counter's place. Narrower still, so does
+    // the note that the song is downloading.
+    let stands_in = s.player.fetching && width < TWO_ROW_W || s.player.error.is_some() && !s.player.fetching && width < ONE_ROW_W;
+    let counter = (!stands_in).then_some(counter);
+    let buttons = row().gap(0.0).child(locate).child(close);
     let lead = row().gap(12.0).center_y().min_w(0.0).shrink().child(art.key("deck-art")).child(names);
-    let top = if width >= ONE_ROW_W {
+    let top = if width < TWO_ROW_W {
+        col()
+            .w_full()
+            .gap(10.0)
+            .child(row().w_full().gap(12.0).center_y().child(lead).child(spacer()).child(play).child(buttons))
+            .child(row().w_full().gap(12.0).center_y().children(counter).child(clock).child(spacer()).child(volume(s, width, k)).child(row().gap(4.0).child(q).child(g)))
+            .child(controls)
+    } else if width >= ONE_ROW_W {
+        let controls = controls.child(q).child(g);
+        let readouts = row().gap(12.0).center_y().children(counter).child(clock).child(volume(s, width, k)).child(play).child(buttons);
         col().w_full().child(
             row().w_full().gap(12.0).center_y().child(lead).child(spacer()).child(controls).child(el().w(1.0).h(28.0).fill(c.border_muted)).child(readouts),
         )
     } else {
+        let controls = controls.child(q).child(g);
+        let readouts = row().gap(12.0).center_y().children(counter).child(clock).child(volume(s, width, k)).child(play).child(buttons);
         col().w_full().gap(10.0).child(row().w_full().gap(12.0).center_y().child(lead).child(spacer()).child(readouts)).child(controls)
     };
 
@@ -346,10 +368,10 @@ fn grid_button(key: &'static str, label: &'static str, help: &'static str, k: &K
 }
 
 /// The buttons shown in place of the cue pads while editing the grid.
-fn grid_tools(s: &App, k: &Kit) -> El {
+fn grid_tools(s: &App, width: f32, k: &Kit) -> El {
     use crate::grid_edit::GridTool;
     if let Some(g) = s.grid_edit.as_ref().filter(|g| g.ramp.is_some()) {
-        return ramp_tools(s, g.ramp_change(), k);
+        return ramp_tools(s, g.ramp_change(), width, k);
     }
     let c = &k.c;
     let tool = |key, label, help, t: GridTool| grid_button(key, label, help, k).on_press(move |s: &mut App| s.grid_tool(t));
@@ -371,8 +393,8 @@ fn grid_tools(s: &App, k: &Kit) -> El {
         .gap(4.0)
         .center_y()
         .child(bpm)
-        .child(text("BPM").font(k.ty.small).color(c.text_faint))
-        .child(el().w(4.0))
+        .children((width >= SMALLEST_W).then(|| text("BPM").font(k.ty.small).color(c.text_faint)))
+        .children((width >= SMALLEST_W).then(|| el().w(4.0)))
         .child(tool("deck-grid-snap", "SNAP", "Snap the nearest beat to the playhead, and pin it", GridTool::SnapToPlayhead))
         .child(tool("deck-grid-halve", "÷2", "Halve the grid: half the beats, half the BPM", GridTool::Halve))
         .child(tool("deck-grid-double", "×2", "Double the grid: twice the beats, twice the BPM", GridTool::Double))
@@ -381,7 +403,7 @@ fn grid_tools(s: &App, k: &Kit) -> El {
 
 /// What takes the grid tools' place while a tempo change is open: the tempo it goes from and
 /// to, its bars, and Remove and Done. `change` is None for a new one with no tempo yet.
-fn ramp_tools(s: &App, change: Option<crate::grid_map::Change>, k: &Kit) -> El {
+fn ramp_tools(s: &App, change: Option<crate::grid_map::Change>, width: f32, k: &Kit) -> El {
     let c = &k.c;
     let faint = |t: String| text(t).font(k.ty.small.features("'tnum' 1")).color(c.text_faint);
     let field = |edit: &rune::TextEdit, label: &'static str, placeholder: &'static str, width: f32| {
@@ -412,12 +434,12 @@ fn ramp_tools(s: &App, change: Option<crate::grid_map::Change>, k: &Kit) -> El {
         .key("deck-ramp-tools")
         .gap(4.0)
         .center_y()
-        .child(faint(from.map_or_else(String::new, |f| format!("{f:.2} →"))))
+        .children((width >= SMALLEST_W).then(|| faint(from.map_or_else(String::new, |f| format!("{f:.2} →")))))
         .child(to)
-        .child(faint("BPM over".to_owned()))
+        .child(faint(if width < TWO_ROW_W { "over" } else { "BPM over" }.to_owned()))
         .child(bars)
         .child(faint("bars".to_owned()))
-        .child(el().w(4.0))
+        .children((width >= TWO_ROW_W).then(|| el().w(4.0)))
         .child(remove)
         .children(change.map(|_| grid_button("deck-ramp-done", "Done", "Keep the tempo change and go back to the grid tools · Esc", k).on_press(|s: &mut App| s.close_ramp())))
 }
@@ -425,7 +447,7 @@ fn ramp_tools(s: &App, change: Option<crate::grid_map::Change>, k: &Kit) -> El {
 const VOLUME_W: f32 = 72.0;
 
 /// The volume: a speaker button that mutes, and a slider you can click or drag anywhere along.
-fn volume(s: &App, k: &Kit) -> El {
+fn volume(s: &App, width: f32, k: &Kit) -> El {
     let c = &k.c;
     let (v, muted) = (s.player.volume.0, s.player.muted);
     let speaker = IconButton::new(if muted || v == 0.0 { &icons::SPEAKER_MUTED } else { &icons::SPEAKER })
@@ -453,15 +475,15 @@ fn volume(s: &App, k: &Kit) -> El {
                 s.player.set_volume(d.x / d.w);
             }
         });
-    row().gap(2.0).center_y().child(speaker).child(slider)
+    row().gap(2.0).center_y().child(speaker).children((width >= SMALLEST_W).then_some(slider))
 }
 
-fn pad(slot: usize, cue: Option<rbl_index::Cue>, total_ms: f64, k: &Kit) -> El {
+fn pad(slot: usize, cue: Option<rbl_index::Cue>, total_ms: f64, w: f32, k: &Kit) -> El {
     let c = &k.c;
     let letter = char::from(b'A' + slot as u8).to_string();
     let ink = cue_colour(slot);
     let slot8 = slot as u8;
-    let base = row().key(format!("deck-pad-{letter}")).size(PAD.0, PAD.1).radius(5.0).center().cursor(rune::Cursor::Pointer).focusable(true).role("button");
+    let base = row().key(format!("deck-pad-{letter}")).size(w, PAD.1).radius(5.0).center().cursor(rune::Cursor::Pointer).focusable(true).role("button");
     let at = |ms: u32| library::duration(ms / 1000);
     let pad = match cue {
         Some(cue) => base
