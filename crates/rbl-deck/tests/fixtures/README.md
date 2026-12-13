@@ -35,3 +35,12 @@ RB_LITE_TEST=1 cargo test -p rbl-deck mp3_seeks_keep_the_sequential_audio_timeli
 If changing the encoding changes decoder warmup or alignment, explain the
 reason in the patch and keep the PCM comparison meaningful. Do not replace
 generated fixtures with private music.
+
+## tone-alac.m4a
+
+This is 0.4 seconds of a made-up 440 Hz tone in Apple Lossless. The deck tests
+play it to its end and then seek back. It was made with:
+
+```sh
+ffmpeg -f lavfi -i "sine=frequency=440:sample_rate=44100:duration=0.4" -ac 2 -c:a alac -map_metadata -1 -bitexact tone-alac.m4a
+```

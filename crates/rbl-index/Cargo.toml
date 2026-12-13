@@ -21,7 +21,7 @@ icu_collator = "2"
 icu_locale_core = "2"
 crc32fast = "1"
 parking_lot = "0.12"
-rusqlite = { version = "0.40", features = ["bundled-sqlcipher-vendored-openssl"] }
+rusqlite = { version = "0.44", features = ["bundled-sqlcipher-vendored-openssl"] }
 
 [dev-dependencies]
 # For the Explorer example, which lists a real folder against the real library.

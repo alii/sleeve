@@ -19,4 +19,4 @@ tracing = { workspace = true }
 rbl-db = { path = "../rbl-db" }
 rbl-index = { path = "../rbl-index" }
 tempfile = "3"
-dirs = "5"
+dirs = "7"

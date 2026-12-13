@@ -1,9 +1,9 @@
 //! Opening audio files for symphonia, with AIFF-C files whose compression
-//! type names plain PCM by a code symphonia 0.5 does not accept.
+//! type names plain PCM by a code symphonia has not always accepted.
 //!
 //! symphonia 0.5.5 (`symphonia-format-riff`, `aiff/chunks.rs`
-//! `parse_aifc`) accepts `NONE`/`none`, `twos`, `sowt`, `fl32`, `fl64`,
-//! `alaw` and `ulaw` and refuses every other code with "aifc: Compression
+//! `parse_aifc`) accepted `NONE`/`none`, `twos`, `sowt`, `fl32`, `fl64`,
+//! `alaw` and `ulaw` and refused every other code with "aifc: Compression
 //! type not implemented" (issue #527). Several writers label the same
 //! uncompressed samples with other codes: libsndfile, and so Audacity, writes
 //! 32-bit float AIFF as `FL32` and 64-bit as `FL64`; Apple's audio software
@@ -259,8 +259,8 @@ mod tests {
         let info = open(&ima4).unwrap().1;
         assert_eq!(info, Aifc { compression: Some(*b"ima4"), aliased: false });
         assert_eq!(
-            info.describe("unsupported feature: aifc: Compression type not implemented"),
-            "unsupported feature: aifc: Compression type not implemented (AIFF-C compression type 'ima4')"
+            info.describe("unsupported feature: aifc: compression type not supported"),
+            "unsupported feature: aifc: compression type not supported (AIFF-C compression type 'ima4')"
         );
 
         let other = dir.path().join("issue-527.txt");

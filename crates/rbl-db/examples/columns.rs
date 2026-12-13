@@ -18,7 +18,7 @@ fn main() {
     if let Some((first, _)) = cols.first() {
         let sql = format!("SELECT * FROM {table} LIMIT 1");
         let mut s2 = conn.prepare(&sql).expect("prepare row");
-        let names: Vec<String> = s2.column_names().iter().map(|s| (*s).to_owned()).collect();
+        let names: Vec<String> = s2.column_names().map(str::to_owned).collect();
         let row = s2.query_row([], |r| {
             let mut out = Vec::new();
             for (i, name) in names.iter().enumerate() {

@@ -15,7 +15,7 @@ rbl-anlz = { path = "../rbl-anlz" }
 rbl-core = { path = "../rbl-core" }
 thiserror = { workspace = true }
 tracing = { workspace = true }
-rusqlite = { version = "0.40", features = ["bundled-sqlcipher-vendored-openssl"] }
+rusqlite = { version = "0.44", features = ["bundled-sqlcipher-vendored-openssl"] }
 flate2 = "1"
 
 [dev-dependencies]

@@ -11,11 +11,10 @@
 
 use std::time::Instant;
 
-use symphonia::core::codecs::DecoderOptions;
+use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, SeekMode, SeekTo};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
-use symphonia::core::probe::Hint;
 use symphonia::core::units::Time;
 
 fn main() {
@@ -33,49 +32,48 @@ fn main() {
             if let Some(extension) = path.extension().and_then(|e| e.to_str()) {
                 hint.with_extension(extension);
             }
-            let probed = symphonia::default::get_probe()
-                .format(&hint, stream, &FormatOptions::default(), &MetadataOptions::default())
+            let mut format = symphonia::default::get_probe()
+                .probe(&hint, stream, FormatOptions::default(), MetadataOptions::default())
                 .unwrap();
-            let mut format = probed.format;
-            let track = format.tracks().first().unwrap();
+            let (track, params) = rbl_audio::audio_track(format.as_ref()).unwrap();
             let track_id = track.id;
-            let rate = track.codec_params.sample_rate.unwrap_or(44_100);
-            let total = track.codec_params.n_frames.unwrap_or(0);
+            let rate = params.sample_rate.unwrap_or(44_100);
+            let total = track.num_frames.unwrap_or(0);
             if u64::from(rate) * (seconds as u64) > total {
                 continue;
             }
             let mut decoder = symphonia::default::get_codecs()
-                .make(&track.codec_params, &DecoderOptions::default())
+                .make_audio_decoder(params, &rbl_audio::untrimmed())
                 .unwrap();
 
             let t0 = Instant::now();
             let landed = format
-                .seek(mode, SeekTo::Time { time: Time::from(seconds), track_id: Some(track_id) })
+                .seek(mode, SeekTo::Time { time: Time::try_from_secs_f64(seconds).unwrap(), track_id: Some(track_id) })
                 .unwrap();
             let seek_ms = t0.elapsed().as_secs_f64() * 1000.0;
 
             // What the deck does next: decode from where the demuxer landed
             // until it reaches the frame that was actually asked for.
-            let wanted = (seconds * f64::from(rate)) as u64;
-            let mut at = landed.actual_ts;
+            let wanted = (seconds * f64::from(rate)) as i64;
+            let mut at = landed.actual_ts.get();
             let t1 = Instant::now();
             decoder.reset();
             let mut packets = 0_u32;
             while at < wanted {
-                let Ok(packet) = format.next_packet() else { break };
-                if packet.track_id() != track_id {
+                let Ok(Some(packet)) = format.next_packet() else { break };
+                if packet.track_id != track_id {
                     continue;
                 }
                 match decoder.decode(&packet) {
                     Ok(buf) => {
-                        at = packet.ts() + buf.frames() as u64;
+                        at = packet.pts.get() + buf.frames() as i64;
                         packets += 1;
                     }
                     Err(_) => break,
                 }
             }
             let discard_ms = t1.elapsed().as_secs_f64() * 1000.0;
-            let off = wanted as i64 - landed.actual_ts as i64;
+            let off = wanted - landed.actual_ts.get();
             println!(
                 "  to {seconds:>7.0} s   seek {seek_ms:>8.1} ms   landed {off:>+10} frames   \
                  discard {discard_ms:>7.1} ms over {packets} packets",

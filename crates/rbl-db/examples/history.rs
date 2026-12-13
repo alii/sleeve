@@ -55,7 +55,6 @@ fn main() {
             .prepare(&format!("SELECT * FROM `{table}` LIMIT 0"))
             .unwrap()
             .column_names()
-            .iter()
             .map(|c| (*c).to_string())
             .collect();
         let mut stmt = conn

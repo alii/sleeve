@@ -19,7 +19,7 @@ fn show(conn: &rusqlite::Connection, label: &str, sql: &str) {
             return;
         }
     };
-    let names: Vec<String> = stmt.column_names().iter().map(|s| (*s).to_owned()).collect();
+    let names: Vec<String> = stmt.column_names().map(str::to_owned).collect();
     let mut rows = stmt.query([]).unwrap();
     let mut shown = 0;
     while let Ok(Some(row)) = rows.next() {

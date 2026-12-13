@@ -8,7 +8,7 @@
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use blowfish::Blowfish;
-use cipher::{BlockDecrypt, BlockEncrypt, KeyInit};
+use cipher::{BlockCipherDecrypt, BlockCipherEncrypt, KeyInit};
 
 use crate::{DbError, Result};
 
@@ -46,7 +46,7 @@ pub fn derive_password(dp_base64: &str) -> Result<String> {
         .map_err(|e| DbError::KeyDerivation(format!("bad Blowfish key: {e}")))?;
 
     let mut plaintext = ciphertext.clone();
-    for block in plaintext.chunks_exact_mut(BLOCK) {
+    for block in plaintext.as_chunks_mut::<BLOCK>().0 {
         cipher.decrypt_block(block.into());
     }
 
@@ -75,7 +75,7 @@ pub fn wrap_password(passphrase: &str) -> Result<String> {
     if short != 0 || plaintext.is_empty() {
         plaintext.resize(plaintext.len() + BLOCK - short, 0);
     }
-    for block in plaintext.chunks_exact_mut(BLOCK) {
+    for block in plaintext.as_chunks_mut::<BLOCK>().0 {
         cipher.encrypt_block(block.into());
     }
     Ok(STANDARD.encode(&plaintext))
@@ -100,7 +100,7 @@ mod tests {
         let cipher = Blowfish::<byteorder::BigEndian>::new_from_slice(MAGIC).unwrap();
         let secret = b"correct horse battery staple!!!!"; // 32 bytes, block aligned
         let mut buf = secret.to_vec();
-        for block in buf.chunks_exact_mut(BLOCK) {
+        for block in buf.as_chunks_mut::<BLOCK>().0 {
             cipher.encrypt_block(block.into());
         }
         let dp = STANDARD.encode(&buf);

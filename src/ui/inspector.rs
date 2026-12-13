@@ -1,6 +1,6 @@
 //! The panel on the right: the focused track's artwork and details.
 
-use rune::{El, col, el, row, spacer, text};
+use rune::{El, Tx, col, el, row, spacer, text};
 use rune_kit::Kit;
 
 use crate::app::App;
@@ -177,7 +177,7 @@ fn wave(s: &App, unanalysed: bool, size: Option<[f32; 2]>, k: &Kit) -> El {
         } else {
             rune::icon(if playing { &icons::PAUSE } else { &icons::PLAY }, 14.0).color(crate::ui::deck::screen_ink().alpha(0.9))
         })
-        .on_press_tx(|s: &mut App, tx| s.play_focused(None, tx));
+        .on_press(|s: &mut App, tx: &mut Tx| s.play_focused(None, tx));
     frame.child(row().w_full().h_full().center_y().pl(4.0).pr(8.0).gap(2.0).child(play).child(strip))
 }
 
@@ -252,7 +252,7 @@ fn cue_list(s: &App, r: rbl_index::Row, title: &str, key: &str, items: Vec<CueIt
             .help("Go to this cue")
             .child(row().w(28.0).center_y().child(mark))
             .child(text(when.clone()).font(k.ty.small.features("'tnum' 1")).color(c.text_base))
-            .on_press_tx(move |s: &mut App, tx| s.go_to_cue(&id, cue.position_ms, tx));
+            .on_press(move |s: &mut App, tx: &mut Tx| s.go_to_cue(&id, cue.position_ms, tx));
         let delete = rune_kit::IconButton::new(&icons::CLOSE)
             .variant(rune_kit::IconButtonVariant::GhostMuted)
             .label(format!("Delete {name}"))
@@ -287,8 +287,11 @@ fn stat_ink(label: &str, value: String, ink: rune::Color, k: &Kit) -> El {
 fn edit_field(s: &App, label: &str, r: rbl_index::Row, id: &str, f: Field, k: &Kit) -> El {
     if !s.is_editing(id, f, true) {
         let value = s.shown(r, f).map_or_else(|| s.stored_value(r, f), str::to_owned);
+        let value = shown_value(&value);
         let id = id.to_owned();
-        return field(label, &value, k).key(format!("insp-field-{label}")).help("Double-click to edit").on_double_press(move |s: &mut App| s.start_edit(&id, f, true));
+        // Named for what it holds: without a label, the tooltip would be its name.
+        let name = format!("{label} {value}");
+        return field(label, value, k).key(format!("insp-field-{label}")).label(name).help("Double-click to edit").on_double_press(move |s: &mut App| s.start_edit(&id, f, true));
     }
     row()
         .w_full()
@@ -327,8 +330,13 @@ pub fn edit_box(s: &App, font: rune::TextStyle, k: &Kit) -> El {
     row().grow(1.0).min_w(0.0).px(8.0).py(2.0).radius(4.0).fill(c.layer_02).border(1.0, c.border_base).center_y().child(input)
 }
 
+/// What a detail shows for `value`: a dash when it's empty.
+fn shown_value(value: &str) -> &str {
+    if value.is_empty() { "–" } else { value }
+}
+
 fn field(label: &str, value: &str, k: &Kit) -> El {
-    let value = if value.is_empty() { "–" } else { value };
+    let value = shown_value(value);
     row()
         .w_full()
         .py(6.0)

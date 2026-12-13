@@ -8,18 +8,21 @@
 //! device rate — which is most of the library on a 44.1 kHz device — the
 //! resampler is not built at all rather than run at a ratio of one.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use rubato::audioadapter_buffers::direct::SequentialSliceOfVecs;
 use rubato::{
-    Resampler, SincFixedIn, SincInterpolationParameters, SincInterpolationType, WindowFunction,
+    Async, FixedAsync, Indexing, Resampler, SincInterpolationParameters, SincInterpolationType,
+    WindowFunction,
 };
-use symphonia::core::audio::SampleBuffer;
-use symphonia::core::codecs::{Decoder, DecoderOptions, CODEC_TYPE_MP3, CODEC_TYPE_NULL};
+use symphonia::core::codecs::audio::well_known::CODEC_ID_MP3;
+use symphonia::core::codecs::audio::AudioDecoder;
+use symphonia::core::formats::probe::Hint;
+use symphonia::core::formats::well_known::FORMAT_ID_ISOMP4;
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, SeekedTo};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
-use symphonia::core::probe::Hint;
-use symphonia::core::units::Time;
+use symphonia::core::units::{Time, Timestamp};
 
 use crate::{DeckError, Result};
 
@@ -41,7 +44,7 @@ const BACKOFF_SECONDS: [f64; 2] = [2.0, 10.0];
 fn sinc_parameters() -> SincInterpolationParameters {
     SincInterpolationParameters {
         sinc_len: 128,
-        f_cutoff: 0.95,
+        f_cutoff: Some(0.95),
         oversampling_factor: 128,
         interpolation: SincInterpolationType::Cubic,
         window: WindowFunction::BlackmanHarris2,
@@ -49,16 +52,26 @@ fn sinc_parameters() -> SincInterpolationParameters {
 }
 
 pub struct Streamer {
+    path: PathBuf,
     format: Box<dyn FormatReader>,
-    decoder: Box<dyn Decoder>,
+    decoder: Box<dyn AudioDecoder>,
     track_id: u32,
     /// MPEG coarse seeks estimate timestamps from byte offsets. Discarding
     /// samples from that estimate does not make the result frame-exact.
     seek_mode: SeekMode,
+    /// Source-rate frames of encoder silence the file opens with. They are
+    /// played, as rekordbox plays them, but symphonia's clock reads zero after
+    /// them, so this is how far it runs behind the decoded frames.
+    delay: u32,
     /// The file's own rate, before resampling.
     source_rate: u32,
     device_rate: u32,
-    resampler: Option<SincFixedIn<f32>>,
+    resampler: Option<Async<f32>>,
+    /// Device-rate frames of silence the resampler still has to hand out
+    /// before its first real one. Dropped, or everything would play late.
+    settle: usize,
+    /// The resampler has been given the file's end, and has nothing left.
+    flushed: bool,
     /// Source-rate stereo, planar, waiting to be resampled.
     pending: [Vec<f32>; 2],
     /// Device-rate stereo, planar, straight out of the resampler.
@@ -86,62 +99,60 @@ pub struct Streamer {
     drained: bool,
     /// Every buffer is empty and the file is finished.
     finished: bool,
-    /// Converts symphonia's own buffer to interleaved `f32`, reused per packet.
-    interleaved: Option<SampleBuffer<f32>>,
+    /// A packet's samples as interleaved `f32`, reused per packet.
+    interleaved: Vec<f32>,
+}
+
+fn open_format(path: &Path) -> Result<Box<dyn FormatReader>> {
+    let (source, aifc) = rbl_audio::aifc::open(path)?;
+    let stream = MediaSourceStream::new(
+        source,
+        symphonia::core::io::MediaSourceStreamOptions::default(),
+    );
+
+    let mut hint = Hint::new();
+    if let Some(extension) = path.extension().and_then(|e| e.to_str()) {
+        hint.with_extension(extension);
+    }
+
+    symphonia::default::get_probe()
+        .probe(
+            &hint,
+            stream,
+            FormatOptions::default(),
+            MetadataOptions::default(),
+        )
+        .map_err(|e| DeckError::Decode(aifc.describe(e)))
 }
 
 impl Streamer {
     /// Opens a file and prepares it to be played at `device_rate`.
     pub fn open(path: &Path, device_rate: u32) -> Result<Self> {
-        let (source, aifc) = rbl_audio::aifc::open(path)?;
-        let stream = MediaSourceStream::new(
-            source,
-            symphonia::core::io::MediaSourceStreamOptions::default(),
-        );
-
-        let mut hint = Hint::new();
-        if let Some(extension) = path.extension().and_then(|e| e.to_str()) {
-            hint.with_extension(extension);
-        }
-
-        let probed = symphonia::default::get_probe()
-            .format(
-                &hint,
-                stream,
-                &FormatOptions::default(),
-                &MetadataOptions::default(),
-            )
-            .map_err(|e| DeckError::Decode(aifc.describe(e)))?;
-        let format = probed.format;
-
-        let track = format
-            .tracks()
-            .iter()
-            .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
+        let format = open_format(path)?;
+        let (track, params) = rbl_audio::audio_track(format.as_ref())
             .ok_or_else(|| DeckError::Decode("there is no audio track in that file".to_owned()))?;
         let track_id = track.id;
-        let seek_mode = if track.codec_params.codec == CODEC_TYPE_MP3 {
+        let delay = track.delay.unwrap_or(0);
+        let seek_mode = if params.codec == CODEC_ID_MP3 {
             SeekMode::Accurate
         } else {
             SeekMode::Coarse
         };
-        let source_rate = track.codec_params.sample_rate.unwrap_or(device_rate).max(1);
+        let source_rate = params.sample_rate.unwrap_or(device_rate).max(1);
         // Length in device-rate frames, which is what the playhead counts. A
         // file that does not say gets zero, and the deck reports what it has
         // played rather than a fraction of a length it does not know.
-        let total_frames = track
-            .codec_params
-            .n_frames
+        let total_frames = rbl_audio::untrimmed_frames(track)
             .map_or(0, |frames| scale_frames(frames, source_rate, device_rate));
 
         let decoder = symphonia::default::get_codecs()
-            .make(&track.codec_params, &DecoderOptions::default())
+            .make_audio_decoder(params, &rbl_audio::untrimmed())
             .map_err(|e| DeckError::Decode(e.to_string()))?;
 
         // Cues, beats and waveforms are times on rekordbox's timeline, so the
         // deck plays on it: an MP3 whose tag frame rekordbox plays as silence
         // starts that much later here too.
-        let lead = if track.codec_params.codec == CODEC_TYPE_MP3 {
+        let lead = if params.codec == CODEC_ID_MP3 {
             let frames = std::fs::File::open(path).map_or(0, |mut file| rbl_core::mpeg::rekordbox_lead_frames(&mut file));
             let scaled = i64::try_from(scale_frames(frames.unsigned_abs(), source_rate, device_rate)).unwrap_or(0);
             if frames < 0 { -scaled } else { scaled }
@@ -153,24 +164,29 @@ impl Streamer {
             None
         } else {
             Some(
-                SincFixedIn::<f32>::new(
+                Async::<f32>::new_sinc(
                     f64::from(device_rate) / f64::from(source_rate),
                     1.0,
-                    sinc_parameters(),
+                    &sinc_parameters(),
                     RESAMPLE_CHUNK,
                     2,
+                    FixedAsync::Input,
                 )
                 .map_err(|e| DeckError::Decode(e.to_string()))?,
             )
         };
 
         Ok(Self {
+            path: path.to_owned(),
             format,
             decoder,
             track_id,
             seek_mode,
+            delay,
             source_rate,
             device_rate,
+            settle: resampler.as_ref().map_or(0, Resampler::output_delay),
+            flushed: false,
             resampler,
             pending: [Vec::new(), Vec::new()],
             resampled: [Vec::new(), Vec::new()],
@@ -184,7 +200,7 @@ impl Streamer {
             total_frames,
             drained: false,
             finished: false,
-            interleaved: None,
+            interleaved: Vec::new(),
         })
     }
 
@@ -245,6 +261,11 @@ impl Streamer {
         // the discard below only moves forward. So an overshoot is stepped
         // back from, and a format that still overshoots after that pays for
         // the accurate seek rather than being played from the wrong place.
+        // symphonia 0.6.1 can't read an MP4 again once it has read its end,
+        // even after seeking back, so it gets a new reader.
+        if self.drained && self.format.format_info().format == FORMAT_ID_ISOMP4 {
+            self.format = open_format(&self.path)?;
+        }
         let mut landed = self.seek_to(seconds, self.seek_mode)?;
         for back in BACKOFF_SECONDS {
             if self.landed_frame(&landed) <= frame {
@@ -269,8 +290,10 @@ impl Streamer {
         self.finished = false;
         if let Some(resampler) = self.resampler.as_mut() {
             resampler.reset();
+            self.settle = resampler.output_delay();
         }
-        self.position = scale_frames(landed.actual_ts, self.source_rate, self.device_rate);
+        self.flushed = false;
+        self.position = self.landed_frame(&landed);
         self.skip = frame.saturating_sub(self.position);
         self.silence = silence;
         // The position it reports is where it will actually resume, which is
@@ -278,22 +301,33 @@ impl Streamer {
         Ok(track_frame.max(self.position()))
     }
 
-    /// One demuxer seek, in seconds.
+    /// One demuxer seek, in seconds from the first decoded frame.
     fn seek_to(&mut self, seconds: f64, mode: SeekMode) -> Result<SeekedTo> {
+        let to = if self.delay > 0 {
+            // Only MPEG has a delay, and its clock counts source frames. In
+            // whole frames, as a time rounded to just before the first one is
+            // refused as out of range.
+            let frame = (seconds * f64::from(self.source_rate)).round() as i64;
+            SeekTo::Timestamp {
+                ts: Timestamp::new(frame - i64::from(self.delay)),
+                track_id: self.track_id,
+            }
+        } else {
+            SeekTo::Time {
+                time: Time::try_from_secs_f64(seconds)
+                    .ok_or_else(|| DeckError::Decode("that time is out of range".to_owned()))?,
+                track_id: Some(self.track_id),
+            }
+        };
         self.format
-            .seek(
-                mode,
-                SeekTo::Time {
-                    time: Time::from(seconds),
-                    track_id: Some(self.track_id),
-                },
-            )
+            .seek(mode, to)
             .map_err(|e| DeckError::Decode(e.to_string()))
     }
 
     /// Where a seek landed, in the device-rate frames the playhead counts.
     fn landed_frame(&self, landed: &SeekedTo) -> u64 {
-        scale_frames(landed.actual_ts, self.source_rate, self.device_rate)
+        let decoded = landed.actual_ts.get().saturating_add(i64::from(self.delay));
+        scale_frames(u64::try_from(decoded).unwrap_or(0), self.source_rate, self.device_rate)
     }
 
     /// Fills `out` with interleaved stereo, returning the frames written.
@@ -392,8 +426,11 @@ impl Streamer {
             }
             if self.drained {
                 // What is left is shorter than a chunk: flush it and stop.
-                if self.pending_frames() > 0 {
+                // The resampler holds back the last few frames it was given,
+                // so it is flushed even when there is nothing left to add.
+                if self.pending_frames() > 0 || (self.resampler.is_some() && !self.flushed) {
                     self.resample_tail()?;
+                    self.flushed = true;
                     return Ok(!self.ready.is_empty());
                 }
                 return Ok(false);
@@ -411,12 +448,12 @@ impl Streamer {
     /// Reads one packet into `pending`. False at the end of the stream.
     fn decode_packet(&mut self) -> Result<bool> {
         loop {
-            // The end of the stream is reported as an error rather than a
-            // condition, and a reader that has run out is not a failure.
-            let Ok(packet) = self.format.next_packet() else {
+            // A reader that stops on an error has run out too: what it read
+            // is still played.
+            let Ok(Some(packet)) = self.format.next_packet() else {
                 return Ok(false);
             };
-            if packet.track_id() != self.track_id {
+            if packet.track_id != self.track_id {
                 continue;
             }
             let decoded = match self.decoder.decode(&packet) {
@@ -427,7 +464,7 @@ impl Streamer {
                 // frames of a file that opens on a broken bit reservoir played
                 // a frame early for each one.
                 Err(symphonia::core::errors::Error::DecodeError(_)) => {
-                    let frames = usize::try_from(packet.dur).unwrap_or(0);
+                    let frames = usize::try_from(packet.block_dur().get()).unwrap_or(0);
                     for channel in &mut self.pending {
                         channel.resize(channel.len() + frames, 0.0);
                     }
@@ -442,17 +479,13 @@ impl Streamer {
                 }
             };
 
-            let spec = *decoded.spec();
-            let channels = spec.channels.count().max(1);
-            let buffer = self
-                .interleaved
-                .get_or_insert_with(|| SampleBuffer::new(decoded.capacity() as u64, spec));
-            buffer.copy_interleaved_ref(decoded);
+            let channels = decoded.spec().channels().count().max(1);
+            decoded.copy_to_vec_interleaved(&mut self.interleaved);
 
             // Anything is played as stereo: mono is doubled, and more than two
             // channels keeps the first pair rather than downmixing a surround
             // bed nobody is monitoring.
-            for frame in buffer.samples().chunks(channels) {
+            for frame in self.interleaved.chunks(channels) {
                 let left = frame.first().copied().unwrap_or(0.0);
                 let right = if channels == 1 {
                     left
@@ -485,15 +518,13 @@ impl Streamer {
             channel.clear();
             channel.resize(output, 0.0);
         }
-        let input: Vec<&[f32]> = self
-            .pending
-            .iter()
-            .map(|channel| channel.get(..needed).unwrap_or(&[]))
-            .collect();
-        let (used, made) = resampler
-            .process_into_buffer(&input, &mut self.resampled, None)
+        let input = SequentialSliceOfVecs::new(self.pending.as_slice(), 2, needed)
             .map_err(|e| DeckError::Decode(e.to_string()))?;
-        drop(input);
+        let mut into = SequentialSliceOfVecs::new_mut(self.resampled.as_mut_slice(), 2, output)
+            .map_err(|e| DeckError::Decode(e.to_string()))?;
+        let (used, made) = resampler
+            .process_into_buffer(&input, &mut into, None)
+            .map_err(|e| DeckError::Decode(e.to_string()))?;
         for channel in &mut self.pending {
             channel.drain(..used.min(channel.len()));
         }
@@ -513,11 +544,13 @@ impl Streamer {
             channel.clear();
             channel.resize(output, 0.0);
         }
-        let input: Vec<&[f32]> = self.pending.iter().map(Vec::as_slice).collect();
-        let (_, made) = resampler
-            .process_partial_into_buffer(Some(&input), &mut self.resampled, None)
+        let input = SequentialSliceOfVecs::new(self.pending.as_slice(), 2, frames)
             .map_err(|e| DeckError::Decode(e.to_string()))?;
-        drop(input);
+        let mut into = SequentialSliceOfVecs::new_mut(self.resampled.as_mut_slice(), 2, output)
+            .map_err(|e| DeckError::Decode(e.to_string()))?;
+        let (_, made) = resampler
+            .process_into_buffer(&input, &mut into, Some(&Indexing::new().partial_len(frames)))
+            .map_err(|e| DeckError::Decode(e.to_string()))?;
         for channel in &mut self.pending {
             channel.clear();
         }
@@ -550,8 +583,10 @@ impl Streamer {
     }
 
     fn interleave_resampled(&mut self, frames: usize) {
-        self.ready.reserve(frames * 2);
-        for at in 0..frames {
+        let late = self.settle.min(frames);
+        self.settle -= late;
+        self.ready.reserve((frames - late) * 2);
+        for at in late..frames {
             let left = self
                 .resampled
                 .first()
@@ -623,7 +658,7 @@ mod tests {
     #[test]
     fn an_aifc_labelled_in24_plays() {
         // #527: QuickTime and Core Audio label 24-bit big-endian PCM `in24`,
-        // which symphonia 0.5 refuses on its own.
+        // which symphonia 0.5 refused on its own.
         let frames = 2_205_u32;
         let mut comm = Vec::new();
         comm.extend_from_slice(&2_u16.to_be_bytes());
@@ -745,17 +780,17 @@ mod tests {
         let file = std::fs::File::open(path).unwrap();
         let stream = MediaSourceStream::new(Box::new(file), symphonia::core::io::MediaSourceStreamOptions::default());
         let mut format = symphonia::default::get_probe()
-            .format(&Hint::new(), stream, &FormatOptions::default(), &MetadataOptions::default())
-            .unwrap()
-            .format;
-        let track = format.default_track().unwrap().clone();
-        let mut decoder = symphonia::default::get_codecs().make(&track.codec_params, &DecoderOptions::default()).unwrap();
+            .probe(&Hint::new(), stream, FormatOptions::default(), MetadataOptions::default())
+            .unwrap();
+        let mut decoder = symphonia::default::get_codecs()
+            .make_audio_decoder(rbl_audio::audio_track(format.as_ref()).unwrap().1, &rbl_audio::untrimmed())
+            .unwrap();
         let mut out = Vec::new();
-        while let Ok(packet) = format.next_packet() {
+        let mut buffer: Vec<f32> = Vec::new();
+        while let Ok(Some(packet)) = format.next_packet() {
             let Ok(audio) = decoder.decode(&packet) else { continue };
-            let mut buffer = SampleBuffer::<f32>::new(audio.capacity() as u64, *audio.spec());
-            buffer.copy_interleaved_ref(audio);
-            out.extend_from_slice(buffer.samples());
+            audio.copy_to_vec_interleaved(&mut buffer);
+            out.extend_from_slice(&buffer);
         }
         out
     }
@@ -909,6 +944,57 @@ mod tests {
         // Exactly the length the file declares: the resampler's zero-padded
         // tail is not audio and is not handed out.
         assert_eq!(frames, 22_050);
+    }
+
+    #[test]
+    fn a_resampled_click_plays_at_its_own_time() {
+        // A click a quarter of a second in, then one 20 frames from the end,
+        // in a file that is a whole number of resampler chunks long.
+        for (rate, device) in [(48_000_u32, 44_100_u32), (44_100, 48_000)] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("click.wav");
+            let frames = RESAMPLE_CHUNK * 60;
+            let (first, last) = (rate as usize / 4, frames - 20);
+            let mut samples = vec![0.0_f32; frames * 2];
+            for at in [first, last] {
+                samples[at * 2] = 0.9;
+                samples[at * 2 + 1] = 0.9;
+            }
+            write_wav(&path, rate, 2, &samples);
+            let at_device = |frame: usize| frame as f64 * f64::from(device) / f64::from(rate);
+            let loudest = |out: &[f32]| (0..out.len() / 2).max_by(|a, b| out[a * 2].abs().total_cmp(&out[b * 2].abs())).unwrap();
+
+            let mut streamer = Streamer::open(&path, device).unwrap();
+            let played = drain(&mut streamer);
+            let half = played.len() / 4 * 2;
+            let heard = loudest(&played[..half]) as f64;
+            assert!((heard - at_device(first)).abs() <= 1.0, "{rate} to {device}: heard at {heard}, not {}", at_device(first));
+            let heard = (half / 2 + loudest(&played[half..])) as f64;
+            assert!((heard - at_device(last)).abs() <= 1.0, "{rate} to {device}: the end was heard at {heard}, not {}", at_device(last));
+
+            // The same after a seek, which starts the resampler again.
+            let from = at_device(first) as u64 - 1_000;
+            streamer.seek(from).unwrap();
+            let mut out = vec![0.0_f32; 8_192];
+            streamer.fill(&mut out).unwrap();
+            let heard = loudest(&out) as f64 + from as f64;
+            assert!((heard - at_device(first)).abs() <= 1.5, "{rate} to {device}: heard at {heard} after a seek");
+        }
+    }
+
+    #[test]
+    fn an_m4a_played_to_its_end_still_plays_after_a_seek_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tone.m4a");
+        std::fs::write(&path, include_bytes!("../tests/fixtures/tone-alac.m4a")).unwrap();
+        let mut streamer = Streamer::open(&path, 44_100).unwrap();
+        let whole = drain(&mut streamer);
+        for at in [0_usize, 5_000] {
+            assert_eq!(streamer.seek(at as u64).unwrap(), at as u64);
+            let mut out = vec![0.0_f32; 4_096];
+            assert_eq!(streamer.fill(&mut out).unwrap(), 2_048);
+            assert_eq!(&out[..], &whole[at * 2..at * 2 + 4_096]);
+        }
     }
 
     #[test]

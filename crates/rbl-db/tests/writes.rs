@@ -3778,7 +3778,7 @@ fn tagged_mp3(path: &std::path::Path, items: &[(lofty::prelude::ItemKey, &str)])
     }
     let mut tag = Tag::new(TagType::Id3v2);
     for (key, value) in items {
-        tag.insert_text(key.clone(), (*value).to_owned());
+        tag.insert_text(*key, (*value).to_owned());
     }
     tag.save_to_path(path, WriteOptions::default()).unwrap();
 }
@@ -3953,7 +3953,7 @@ fn embedded_cover_is_registered_with_thumbnails_and_never_replaces_custom_art() 
     image::RgbImage::from_pixel(12, 8, image::Rgb([10, 100, 200])).save(&png).unwrap();
     let bytes = std::fs::read(&png).unwrap();
     let mut tag = Tag::new(TagType::Id3v2);
-    tag.push_picture(Picture::new_unchecked(PictureType::CoverFront, Some(MimeType::Png), None, bytes.clone()));
+    tag.push_picture(Picture::unchecked(bytes.clone()).pic_type(PictureType::CoverFront).mime_type(MimeType::Png).build());
     tag.save_to_path(&path, WriteOptions::default()).unwrap();
     assert!(f.writer.import_artwork(&id).unwrap());
     let relative: String = f.one("SELECT ImagePath FROM djmdContent WHERE ID = ?1", &[&id]);

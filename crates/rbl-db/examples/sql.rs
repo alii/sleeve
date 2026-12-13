@@ -25,7 +25,7 @@ fn main() {
     let conn = db.connection();
     let mut stmt = conn.prepare(&sql).expect("prepare");
     let cols = stmt.column_count();
-    let names: Vec<String> = stmt.column_names().iter().map(|s| (*s).to_owned()).collect();
+    let names: Vec<String> = stmt.column_names().map(str::to_owned).collect();
     println!("{}", names.join(" | "));
     let mut rows = stmt.query([]).expect("query");
     while let Ok(Some(row)) = rows.next() {

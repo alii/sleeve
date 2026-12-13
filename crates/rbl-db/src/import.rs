@@ -4,10 +4,12 @@
 //! question from what the database should record, and keeping them apart means
 //! the tag reading is testable without a database at all.
 
+use std::borrow::Cow;
 use std::path::Path;
 
 use lofty::config::{ParseOptions, ParsingMode};
 use lofty::file::{AudioFile, FileType, TaggedFile, TaggedFileExt};
+use lofty::mp4::{AtomData, AtomIdent, Mp4File};
 use lofty::prelude::{ItemKey, TagExt};
 use lofty::probe::Probe;
 use lofty::tag::{Tag, TagType};
@@ -45,8 +47,9 @@ pub struct TrackTags {
 
 /// The MP4 atom rekordbox takes a key from. Not lofty's `InitialKey`
 /// mapping (`----:com.apple.iTunes:initialkey`): rekordbox's `parseKey`
-/// names this one and no other [OBS: see [`tag_key`]].
-const MP4_KEY: &str = "----:com.apple.iTunes:KEY";
+/// names `----:com.apple.iTunes:KEY` and no other [OBS: see [`tag_key`]].
+const MP4_KEY: AtomIdent<'static> =
+    AtomIdent::Freeform { mean: Cow::Borrowed("com.apple.iTunes"), name: Cow::Borrowed("KEY") };
 
 /// The tag rekordbox treats as a file's `ID3v2` tag, if it has one.
 ///
@@ -91,13 +94,29 @@ fn keyed(tagged: &TaggedFile) -> Keyed<'_> {
 /// and Reload Tag (`DatabaseMediator::readTag` @0x100c459ec) both store it
 /// through `convertTagData` @0x100c463e0, which copies the key when it is not
 /// empty and never reads the tag's BPM, so a BPM tag is not read here either.
-fn tag_key(tagged: &TaggedFile) -> String {
+fn tag_key(tagged: &TaggedFile, path: &Path) -> String {
+    if tagged.file_type() == FileType::Mp4 {
+        return mp4_key(path).unwrap_or_default();
+    }
     let found = match keyed(tagged) {
-        Keyed::Id3v2(id3) => id3.get_string(&ItemKey::InitialKey),
-        Keyed::Mp4(mp4) => mp4.get_string(&ItemKey::Unknown(MP4_KEY.to_owned())),
-        Keyed::Vorbis(vorbis) => vorbis.and_then(|t| t.get_string(&ItemKey::InitialKey)),
+        Keyed::Id3v2(id3) => id3.get_string(ItemKey::InitialKey),
+        Keyed::Mp4(_) => None,
+        Keyed::Vorbis(vorbis) => vorbis.and_then(|t| t.get_string(ItemKey::InitialKey)),
     };
     found.unwrap_or_default().to_owned()
+}
+
+/// The text of an MP4's [`MP4_KEY`] atom. Read from the file again, as lofty's
+/// [`Tag`] only holds the atoms it has a name for and this isn't one.
+fn mp4_key(path: &Path) -> Option<String> {
+    let mut file = std::io::BufReader::new(std::fs::File::open(path).ok()?);
+    let options = ParseOptions::new().read_properties(false).read_cover_art(false).parsing_mode(ParsingMode::Relaxed);
+    let mp4 = Mp4File::read_from(&mut file, options).ok()?;
+    let text = match mp4.ilst()?.get(&MP4_KEY)?.data().next()? {
+        AtomData::UTF8(text) | AtomData::UTF16(text) => text.clone(),
+        _ => return None,
+    };
+    Some(text)
 }
 
 /// The label, read where rekordbox reads it: `ParseTag::parseLabel`
@@ -107,8 +126,10 @@ fn tag_key(tagged: &TaggedFile) -> String {
 /// give none.
 fn tag_label(tagged: &TaggedFile) -> String {
     let found = match keyed(tagged) {
-        Keyed::Id3v2(tag) | Keyed::Mp4(tag) => tag.get_string(&ItemKey::Label),
-        Keyed::Vorbis(vorbis) => vorbis.and_then(|t| t.get_string(&ItemKey::Label)),
+        // lofty reads `TPUB` as the publisher, and writes it for either key.
+        Keyed::Id3v2(tag) => tag.get_string(ItemKey::Publisher).or_else(|| tag.get_string(ItemKey::Label)),
+        Keyed::Mp4(tag) => tag.get_string(ItemKey::Label),
+        Keyed::Vorbis(vorbis) => vorbis.and_then(|t| t.get_string(ItemKey::Label)),
     };
     found.unwrap_or_default().to_owned()
 }
@@ -276,6 +297,19 @@ fn walk(dir: &Path, depth: usize, budget: &mut WalkBudget, files: &mut Vec<std::
     }
 }
 
+/// An error and what caused it, "failed to parse Mpeg file: ...". lofty's own
+/// message stops at the first part.
+pub(crate) fn full_reason(error: &dyn std::error::Error) -> String {
+    let mut reason = error.to_string();
+    let mut cause = error.source();
+    while let Some(e) = cause {
+        reason.push_str(": ");
+        reason.push_str(&e.to_string());
+        cause = e.source();
+    }
+    reason
+}
+
 /// Opens a file's tags, reading past a frame lofty cannot parse.
 ///
 /// lofty's default mode fails the whole read on one malformed frame, such as
@@ -290,7 +324,7 @@ fn read_tagged(path: &Path, options: ParseOptions) -> Result<TaggedFile, ImportE
         .or_else(|first| read(relaxed).map_err(|_| first))
         .map_err(|e| ImportError::Unreadable {
             path: path.display().to_string(),
-            reason: e.to_string(),
+            reason: full_reason(&e),
         })
 }
 
@@ -343,38 +377,38 @@ pub fn read_tags(path: &Path) -> Result<TrackTags, ImportError> {
 
     // Each field from the tag rekordbox takes it from; see [`field_sources`].
     let (text_from, numbers_from) = field_sources(&tagged);
-    let text = |key: &ItemKey| {
+    let text = |key: ItemKey| {
         text_from
             .iter()
             .find_map(|tag| tag.get_string(key).filter(|v| !v.is_empty()))
             .unwrap_or_default()
             .to_owned()
     };
-    tags.title = text(&ItemKey::TrackTitle);
-    tags.artist = text(&ItemKey::TrackArtist);
-    tags.album = text(&ItemKey::AlbumTitle);
-    tags.genre = text(&ItemKey::Genre);
-    tags.comment = text(&ItemKey::Comment);
+    tags.title = text(ItemKey::TrackTitle);
+    tags.artist = text(ItemKey::TrackArtist);
+    tags.album = text(ItemKey::AlbumTitle);
+    tags.genre = text(ItemKey::Genre);
+    tags.comment = text(ItemKey::Comment);
     tags.label = tag_label(&tagged);
     tags.year = numbers_from
         .iter()
         .find_map(|tag| {
-            tag.get_string(&ItemKey::RecordingDate)
+            tag.get_string(ItemKey::RecordingDate)
                 .and_then(|v| v.get(..4).and_then(|y| y.parse().ok()))
-                .or_else(|| tag.get_string(&ItemKey::Year).and_then(|v| v.parse().ok()))
+                .or_else(|| tag.get_string(ItemKey::Year).and_then(|v| v.parse().ok()))
                 .filter(|&y: &u16| y != 0)
         })
         .unwrap_or(0);
     tags.track_no = numbers_from
         .iter()
         .find_map(|tag| {
-            tag.get_string(&ItemKey::TrackNumber)
+            tag.get_string(ItemKey::TrackNumber)
                 // "3/12" is a legal track number; take the part before the slash.
                 .and_then(|v| v.split('/').next().and_then(|n| n.trim().parse().ok()))
                 .filter(|&n: &u16| n != 0)
         })
         .unwrap_or(0);
-    tags.key = tag_key(&tagged);
+    tags.key = tag_key(&tagged, path);
 
     if tags.title.is_empty() {
         tags.title = path
@@ -570,7 +604,7 @@ mod tests {
     fn save_tag(path: &Path, kind: TagType, items: &[(ItemKey, &str)]) {
         let mut tag = Tag::new(kind);
         for (key, value) in items {
-            tag.insert_text(key.clone(), (*value).to_owned());
+            tag.insert_text(*key, (*value).to_owned());
         }
         tag.save_to_path(path, WriteOptions::default()).unwrap();
     }
@@ -706,7 +740,9 @@ mod tests {
             (ItemKey::TrackArtist, "Artist"),
             (ItemKey::Label, "Label"),
             (ItemKey::RecordingDate, "2021-05-01"),
-            (ItemKey::TrackNumber, "3/12"),
+            // Written to the file as "3/12".
+            (ItemKey::TrackNumber, "3"),
+            (ItemKey::TrackTotal, "12"),
         ]);
         let tags = read_tags(&path).unwrap();
         assert_eq!((tags.title.as_str(), tags.artist.as_str()), ("Title", "Artist"));

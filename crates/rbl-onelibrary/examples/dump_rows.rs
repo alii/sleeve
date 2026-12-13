@@ -21,7 +21,7 @@ fn main() {
     for table in &tables {
         println!("== {table} ==");
         let mut stmt = conn.prepare(&format!("SELECT * FROM \"{table}\"")).unwrap();
-        let names: Vec<String> = stmt.column_names().iter().map(|s| (*s).to_owned()).collect();
+        let names: Vec<String> = stmt.column_names().map(str::to_owned).collect();
         println!("  {}", names.join(" | "));
         let mut rows = stmt.query([]).unwrap();
         while let Ok(Some(row)) = rows.next() {

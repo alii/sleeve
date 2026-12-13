@@ -286,9 +286,9 @@ fn rapid_loads_leave_only_the_newest_request_installed() {
     assert_eq!(newest.load_id, 25);
     assert_eq!(newest.total_frames, u64::from(RATE) * 3);
 
-    // Give every queued command time to finish; none may overwrite request 25
+    // Every queued command has finished; none may overwrite request 25
     // after the interface has already begun acting on it.
-    std::thread::sleep(Duration::from_millis(50));
+    h.engine.wait_for_commands();
     assert_eq!(h.engine.snapshot().a.load_id, 25);
     assert_eq!(h.engine.snapshot().a.total_frames, u64::from(RATE) * 3);
 }
@@ -326,7 +326,7 @@ fn a_start_held_for_the_beat_is_silent_for_exactly_that_long_and_then_sounds() {
     h.wait_for_load(1);
     // Off the start of the file, so the first frame played is not itself 0.
     h.engine.seek_frames(Deck::A, 2_048);
-    std::thread::sleep(Duration::from_millis(50));
+    h.engine.wait_for_commands();
     h.engine.play_after(Deck::A, 1_300);
     assert!(h.sink.running(), "a held start still needs the device");
     assert!(h.engine.snapshot().a.playing, "the transport is playing, on hold");
@@ -1623,10 +1623,15 @@ fn a_move_counts_from_the_head_and_keeps_the_pre_roll() {
     h.wait_for_load(1);
     h.engine.seek_ms(Deck::A, 1_000.0);
     h.engine.move_ms(Deck::A, 250.0);
+    // The deck thread applies each seek after the call returns, and the
+    // first one landing between the move and this read would put the head
+    // back at 1 s.
+    h.engine.wait_for_commands();
     assert_eq!(h.position(Deck::A), u64::from(RATE) * 5 / 4);
     // Moved back past zero, the head goes into the pre-roll, not to zero.
     h.engine.seek_ms(Deck::A, -2_000.0);
     h.engine.move_ms(Deck::A, 500.0);
+    h.engine.wait_for_commands();
     assert_eq!(h.engine.snapshot().a.pre_roll_frames, u64::from(RATE) * 3 / 2);
     assert_eq!(h.position(Deck::A), 0);
 }
@@ -1644,7 +1649,7 @@ fn negative_seek_is_bounded_pauses_and_plays_through_zero() {
     h.sink.pull(512);
     assert_eq!(h.engine.snapshot().a.pre_roll_frames, u64::from(RATE) * 5);
     h.engine.seek_ms(Deck::A, -100.0);
-    std::thread::sleep(Duration::from_millis(30));
+    h.engine.wait_for_commands();
     h.engine.play(Deck::A);
     let silence = h.sink.pull(4410);
     assert!(silence.iter().all(|sample| sample.abs() < INAUDIBLE));
@@ -1669,12 +1674,7 @@ fn negative_scrub_lands_before_zero_and_positive_seek_clears_it() {
     h.engine.scrub_begin(Deck::A);
     h.engine.scrub_to_ms(Deck::A, -8000.0);
     h.engine.scrub_end(Deck::A);
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while h.engine.snapshot().a.pre_roll_frames == 0 {
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    std::thread::sleep(Duration::from_millis(30));
+    h.engine.wait_for_commands();
     assert_eq!(h.engine.snapshot().a.pre_roll_frames, u64::from(RATE) * 5);
     assert_eq!(h.position(Deck::A), 0);
     assert!(!h.engine.snapshot().a.playing);
@@ -1693,7 +1693,7 @@ fn lead_in_obeys_tempo_and_pause() {
     h.wait_for_load(1);
     h.engine.set_tempo(Deck::A, 1.5);
     h.engine.seek_ms(Deck::A, -1000.0);
-    std::thread::sleep(Duration::from_millis(30));
+    h.engine.wait_for_commands();
     h.engine.play(Deck::A);
     h.sink.pull(4410);
     assert_eq!(h.engine.snapshot().a.pre_roll_frames, 44100 - 6615);

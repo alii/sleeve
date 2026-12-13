@@ -226,7 +226,7 @@ pub fn is_rekordbox_app_running() -> bool {
 fn process_running(matches: impl Fn(&str) -> bool) -> bool {
     use sysinfo::{ProcessRefreshKind, RefreshKind, System};
     let sys = System::new_with_specifics(
-        RefreshKind::new().with_processes(ProcessRefreshKind::new()),
+        RefreshKind::nothing().with_processes(ProcessRefreshKind::nothing()),
     );
     sys.processes().values().any(|p| matches(&p.name().to_string_lossy().to_ascii_lowercase()))
 }
@@ -317,7 +317,7 @@ impl Library {
         // handle. Never bypass the rekordbox/test write gates for recovery.
         if mode == OpenMode::ReadOnly {
             if let Err(rusqlite::Error::SqliteFailure(error, _)) = conn.query_row("PRAGMA schema_version", [], |r| r.get::<_, i64>(0)) {
-                if matches!(error.extended_code, 264 | 776) {
+                if matches!(error.extended_code.get(), 264 | 776) {
                     drop(conn);
                     drop(Self::open(location.clone(), OpenMode::ReadWrite)?);
                     return Self::open(location, mode);

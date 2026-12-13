@@ -229,7 +229,7 @@ pub fn build(s: &App, width: f32, k: &Kit) -> Option<El> {
         let retry = rune_kit::Button::new("Try again")
             .variant(rune_kit::ButtonVariant::Neutral)
             .control_size(rune_kit::ControlSize::Small)
-            .on_press_tx(|s: &mut App, tx| s.toggle_deck(tx))
+            .on_press(|s: &mut App, tx: &mut Tx| s.toggle_deck(tx))
             .build(k)
             .key("deck-retry");
         // Narrow, the title and readouts share one row with no room for the message, so only
@@ -243,14 +243,14 @@ pub fn build(s: &App, width: f32, k: &Kit) -> Option<El> {
         .variant(IconButtonVariant::Contrast)
         .label(if s.player.playing { "Pause" } else { "Play" })
         .shortcut("Space")
-        .on_press_tx(|s: &mut App, tx| s.toggle_deck(tx))
+        .on_press(|s: &mut App, tx: &mut Tx| s.toggle_deck(tx))
         .build(k)
         .key("deck-play");
     let locate = IconButton::new(&icons::LOCATE)
         .variant(IconButtonVariant::GhostMuted)
         .label("Show in list")
         .help("Show in list")
-        .on_press_tx(|s: &mut App, tx| s.locate_deck(tx))
+        .on_press(|s: &mut App, tx: &mut Tx| s.locate_deck(tx))
         .build(k)
         .key("deck-locate");
     let close = IconButton::new(&icons::CLOSE)
@@ -478,7 +478,7 @@ fn pad(slot: usize, cue: Option<rbl_index::Cue>, total_ms: f64, k: &Kit) -> El {
     let _ = total_ms;
     k.interactive(pad)
         // Shift is the delete modifier, as on a controller's pads. On an empty pad it does nothing.
-        .on_press_tx(move |s: &mut App, tx| if tx.mods().shift { s.delete_hot_cue(slot8) } else { s.hot_cue(slot8, tx) })
+        .on_press(move |s: &mut App, tx: &mut Tx| if tx.mods().shift { s.delete_hot_cue(slot8) } else { s.hot_cue(slot8, tx) })
         .on_secondary_press(move |s: &mut App, press, _: &mut Tx| crate::ui::menus::cue_menu(s, slot8, press))
 }
 

@@ -16,7 +16,7 @@ use rusqlite::Connection;
 fn count(conn: &Connection, sql: &str) {
     // perf-ok: a read-only probe run by hand, not shipped code.
     let mut stmt = conn.prepare(sql).expect("prepare");
-    let names: Vec<String> = stmt.column_names().iter().map(|s| (*s).to_owned()).collect();
+    let names: Vec<String> = stmt.column_names().map(str::to_owned).collect();
     let rows = stmt
         .query_map([], |r| {
             let mut out = Vec::new();
