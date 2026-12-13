@@ -22,6 +22,13 @@ pub fn kit(dark: bool) -> &'static Kit {
     rune_theme_opencode::kit(dark)
 }
 
+/// Below this panel width the toolbar's Analyse and Filter buttons show only their icons, so the
+/// search box and the title fit beside them.
+const TIGHT_TOOLBAR_W: f32 = 620.0;
+/// And below this, about what the smallest window leaves, the title goes too. The sidebar is
+/// open whenever the panel is this narrow, and it shows which list this is.
+const NO_TITLE_W: f32 = 340.0;
+
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let k = kit(cx.system_dark());
     // The waveforms are pixels drawn in the theme's colours, so a new theme draws them again.
@@ -56,10 +63,11 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     }
     let main = main.child(statusbar::build(s, panel_w, k));
 
+    let tight = panel_w < TIGHT_TOOLBAR_W;
     let search = TextInput::new(&s.search)
         .placeholder("Search")
         .leading_icon(&icons::SEARCH)
-        .width(Some(if panel_w < 760.0 { 160.0 } else { 240.0 }))
+        .width(Some(if panel_w < NO_TITLE_W { 100.0 } else if tight { 116.0 } else if panel_w < 760.0 { 160.0 } else { 240.0 }))
         .on_edit(|s: &mut App| &mut s.search)
         .on_change(|s: &mut App, _| s.refresh_rows());
     // The clear button shows only with something to clear. Rune draws it; what it does is ours.
@@ -84,21 +92,33 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let mut layer = Vec::new();
     let n = s.analyse_rows().len();
     let fresh = s.selected_rows().is_empty();
-    let analyse = Button::new(s.analyse_label())
-    .icon(&icons::WAVE)
-    .variant(ButtonVariant::Ghost)
-    .rolling("analyse-label")
-    .disabled(n == 0)
-    .help(if fresh { "Analyse the tracks here that have never been analysed" } else { "Analyse the selected tracks again, replacing their grids" })
-    .on_press(|s: &mut App| s.analyse())
-    .build(k)
+    let analyse_help = if fresh { "Analyse the tracks here that have never been analysed" } else { "Analyse the selected tracks again, replacing their grids" };
+    let analyse = if tight {
+        let label = s.analyse_label();
+        IconButton::new(&icons::WAVE)
+            .variant(IconButtonVariant::Ghost)
+            .help(format!("{label}. {analyse_help}"))
+            .label(label)
+            .disabled(n == 0)
+            .on_press(|s: &mut App| s.analyse())
+            .build(k)
+    } else {
+        Button::new(s.analyse_label())
+            .icon(&icons::WAVE)
+            .variant(ButtonVariant::Ghost)
+            .rolling("analyse-label")
+            .disabled(n == 0)
+            .help(analyse_help)
+            .on_press(|s: &mut App| s.analyse())
+            .build(k)
+    }
     .key("analyse");
     // The frame inset round the main pane. It also pushes the title bar row down.
     let frame = 8.0;
     let chrome = titlebar::build(s, cx, k, frame, &mut layer);
     // The chevron sits flush against Analyse, so the two read as one split button.
     let analyse = row().center_y().child(analyse).child(analyse_more(s, k, &mut layer));
-    let filter = filters::button(s, k, &mut layer);
+    let filter = filters::button(s, tight, k, &mut layer);
     // On Windows the caption buttons sit over the window's top-right corner. With the inspector
     // open they're over its top, which starts lower; with it closed, over the toolbar's end,
     // which makes room.
@@ -109,8 +129,9 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         inspector = col().key("inspector-below-caption").w_full().h_full().pt(h).child(inspector);
     }
     let heading = text(title(s)).key("toolbar-title").font(k.ty.body_medium).color(c.text_base).truncate().shrink();
-    let toolbar = Toolbar::new()
-        .leading(heading)
+    // Left out rather than left empty: Rune keeps room for whatever is there.
+    let toolbar = if panel_w < NO_TITLE_W { Toolbar::new() } else { Toolbar::new().leading(heading) };
+    let toolbar = toolbar
         .trailing(row().gap(8.0).center_y().child(analyse).child(filter).child(search).child(inspector_toggle).children(clear_caption));
 
     let split = SplitView::new(main)

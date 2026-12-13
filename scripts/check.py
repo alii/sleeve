@@ -33,6 +33,7 @@ SHOTS = [
     ("activity", "activity", "dark", "1280x800", None),
     ("playing", "playing", "dark", "1280x800", None),
     ("playing-narrow", "playing", "light", "900x600", None),
+    ("playing-smallest", "playing", "dark", "820x520", None),
     ("failed", "failed", "dark", "1280x800", None),
     ("update-collapsed", "update-collapsed", "dark", "1280x800", None),
     ("update-collapsed-light", "update-collapsed", "light", "1280x800", None),
@@ -55,6 +56,10 @@ SHOTS = [
     ("tempo-new", "tempo-new", "dark", "1280x800", None),
     ("tempo-edit", "tempo-edit", "dark", "1280x800", None),
     ("tempo-edit-light", "tempo-edit", "light", "1280x800", None),
+    ("tempo-change-narrow", "tempo-change", "dark", "900x600", None),
+    ("tempo-edit-narrow", "tempo-edit", "light", "900x600", None),
+    ("tempo-change-smallest", "tempo-change", "dark", "820x520", None),
+    ("tempo-edit-smallest", "tempo-edit", "light", "820x520", None),
 ]
 
 
