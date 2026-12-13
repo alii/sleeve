@@ -2,7 +2,7 @@
 //! under a column's header (or under the button, for a column a narrow window has hidden).
 
 use rune::{El, PointerPress, Tx, col, row, spacer, text};
-use rune_kit::{Button, ButtonVariant, Checkbox, ControlSize, Kit, Menu, MenuItem, Placement, TextInput, popover};
+use rune_kit::{Button, ButtonVariant, Checkbox, ControlSize, IconButton, IconButtonVariant, Kit, Menu, MenuItem, Placement, TextInput, popover};
 
 use crate::app::App;
 use crate::filters::{COLUMNS, label};
@@ -18,17 +18,28 @@ fn title_of(col: &str) -> &'static str {
 
 /// The toolbar's Filter button and its menu: each column, ticked when it's filtered, then Clear
 /// all. Drawn by Rune like the filter itself, not handed to the system as a native menu (which
-/// looks out of place, and on Windows holds the window still while it's open).
-pub fn button(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
+/// looks out of place, and on Windows holds the window still while it's open). `tight`, it shows
+/// only its icon.
+pub fn button(s: &App, tight: bool, k: &Kit, layer: &mut Vec<El>) -> El {
     let n = s.filters.count();
     let title = if n == 0 { "Filter".to_owned() } else { format!("Filters · {n}") };
-    let trigger = Button::new(title)
-        .icon(&icons::FILTER)
-        .variant(if n == 0 { ButtonVariant::Ghost } else { ButtonVariant::Neutral })
-        .help("Filter the list by artist, album, genre, BPM, key or rating. Right-clicking a column's header opens its filter too.")
-        .on_press(|s: &mut App| s.filter_menu ^= true)
-        .build(k)
-        .key("filter-button");
+    let help = "Filter the list by artist, album, genre, BPM, key or rating. Right-clicking a column's header opens its filter too.";
+    let trigger = if tight {
+        IconButton::new(&icons::FILTER)
+            .variant(if n == 0 { IconButtonVariant::Ghost } else { IconButtonVariant::Neutral })
+            .label(title)
+            .help(help)
+            .on_press(|s: &mut App| s.filter_menu ^= true)
+            .build(k)
+    } else {
+        Button::new(title)
+            .icon(&icons::FILTER)
+            .variant(if n == 0 { ButtonVariant::Ghost } else { ButtonVariant::Neutral })
+            .help(help)
+            .on_press(|s: &mut App| s.filter_menu ^= true)
+            .build(k)
+    }
+    .key("filter-button");
     let mut menu = Menu::new("filter-menu").trigger(trigger).placement(Placement::BottomEnd).min_width(200.0).open(s.filter_menu).on_close(|s: &mut App| s.filter_menu = false);
     for (id, title) in COLUMNS {
         menu = menu.item(MenuItem::new(title).checked(s.filters.is_on(id)).on_select(move |s: &mut App| {
