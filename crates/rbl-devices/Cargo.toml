@@ -14,8 +14,8 @@ rbl-core = { path = "../rbl-core" }
 rbl-export = { path = "../rbl-export" }
 rbl-onelibrary = { path = "../rbl-onelibrary" }
 rbl-pdb = { path = "../rbl-pdb" }
-dirs = "5"
-sysinfo = { version = "0.32", default-features = false, features = ["disk"] }
+dirs = "7"
+sysinfo = { version = "0.38", default-features = false, features = ["disk"] }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 

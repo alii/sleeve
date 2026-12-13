@@ -442,7 +442,7 @@ impl Builder {
     pub fn preserve_cues(&mut self, source: &Path) -> Result<()> {
         let db = crate::ExportLibrary::open_read_only(source)?;
         let mut stmt = db.connection().prepare("SELECT * FROM cue ORDER BY cue_id")?;
-        let columns = stmt.column_names().iter().map(|n| format!("\"{}\"", n.replace('"', "\"\""))).collect::<Vec<_>>();
+        let columns = stmt.column_names().map(|n| format!("\"{}\"", n.replace('"', "\"\""))).collect::<Vec<_>>();
         let placeholders = vec!["?"; columns.len()].join(",");
         let insert = format!("INSERT INTO cue ({}) VALUES ({placeholders})", columns.join(","));
         let content_column = stmt.column_index("content_id")?;

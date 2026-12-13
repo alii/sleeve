@@ -44,13 +44,13 @@ fn mp3_audio() -> Vec<u8> {
 /// A tag like a DJ's: a key, a title, artwork, a comment, other apps' data.
 fn busy_tag(key: Option<&str>) -> Id3v2Tag {
     let mut tag = Id3v2Tag::new();
-    tag.insert(Frame::Text(TextInformationFrame::new(FrameId::Valid("TIT2".into()), TextEncoding::UTF8, "Transmission".into())));
-    tag.insert(Frame::Text(TextInformationFrame::new(FrameId::Valid("TPE1".into()), TextEncoding::UTF16, "Olly James".into())));
+    tag.insert(Frame::Text(TextInformationFrame::new(FrameId::Valid("TIT2".into()), TextEncoding::UTF8, "Transmission")));
+    tag.insert(Frame::Text(TextInformationFrame::new(FrameId::Valid("TPE1".into()), TextEncoding::UTF16, "Olly James")));
     if let Some(key) = key {
-        tag.insert(Frame::Text(TextInformationFrame::new(FrameId::Valid("TKEY".into()), TextEncoding::Latin1, key.into())));
+        tag.insert(Frame::Text(TextInformationFrame::new(FrameId::Valid("TKEY".into()), TextEncoding::Latin1, key.to_owned())));
     }
     tag.insert_user_text("SERATO_PLAYCOUNT".into(), "3".into());
-    tag.insert_picture(Picture::new_unchecked(PictureType::CoverFront, Some(MimeType::Jpeg), None, noise(2048, 7)));
+    tag.insert_picture(Picture::unchecked(noise(2048, 7)).pic_type(PictureType::CoverFront).mime_type(MimeType::Jpeg).build());
     tag.insert(Frame::Private(lofty::id3::v2::PrivateFrame::new(String::from("www.example.com"), noise(64, 9))));
     tag.insert(Frame::Binary(lofty::id3::v2::BinaryFrame::new(FrameId::Valid("GEOB".into()), {
         // GEOB: encoding, MIME, filename, description, data.
@@ -165,7 +165,7 @@ fn others(tag: &Id3v2Tag) -> Vec<String> {
 fn tkeys(tag: &Id3v2Tag) -> Vec<(String, TextEncoding)> {
     tag.into_iter()
         .filter_map(|f| match f {
-            Frame::Text(t) if t.id().as_str() == "TKEY" => Some((t.value.clone(), t.encoding)),
+            Frame::Text(t) if t.id().as_str() == "TKEY" => Some((t.value.clone().into_owned(), t.encoding)),
             _ => None,
         })
         .collect()

@@ -51,6 +51,10 @@ pub enum Command {
     /// The key, in semitones from the track's own.
     SetKeyShift(i8),
     Unload,
+    /// Answers once every command sent before it has been applied, for tests
+    /// that read the clock after steering a deck. See
+    /// `Engine::wait_for_commands`.
+    Sync(Sender<()>),
     Quit,
 }
 
@@ -94,6 +98,15 @@ impl DeckHandle {
         if self.commands.send(command).is_err() {
             tracing::error!("a deck's decode thread has stopped");
         }
+    }
+
+    /// Blocks until the deck thread has applied every command sent before
+    /// this one. Returns at once if the thread has gone: the reply sender is
+    /// dropped with the command, which ends the wait.
+    pub fn sync(&self) {
+        let (reply, done) = std::sync::mpsc::channel();
+        self.send(Command::Sync(reply));
+        let _ = done.recv();
     }
 }
 
@@ -295,6 +308,9 @@ impl Worker {
             }
             Command::Unload => self.unload(),
             Command::Wake => {}
+            Command::Sync(reply) => {
+                let _ = reply.send(());
+            }
             Command::Quit => return false,
         }
         true

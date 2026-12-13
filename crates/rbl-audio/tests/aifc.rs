@@ -1,5 +1,5 @@
 //! Issue #527: AIFF-C files that label plain PCM with a compression type
-//! symphonia 0.5 refuses ("aifc: Compression type not implemented").
+//! symphonia refuses ("aifc: compression type not supported").
 #![allow(clippy::unwrap_used, clippy::panic, clippy::cast_possible_truncation, clippy::cast_precision_loss)]
 
 use std::path::Path;
@@ -137,6 +137,6 @@ fn a_compression_type_still_refused_is_named_in_the_error() {
     aifc(&path, *b"ima4", 16, |v| ((v * 32767.0) as i16).to_be_bytes().to_vec());
 
     let error = rbl_audio::decode_mono(&path, None).unwrap_err().to_string();
-    assert!(error.contains("Compression type not implemented"), "{error}");
+    assert!(error.contains("compression type not supported"), "{error}");
     assert!(error.contains("'ima4'"), "{error}");
 }

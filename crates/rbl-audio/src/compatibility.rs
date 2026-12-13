@@ -1,20 +1,21 @@
 //! Streaming export conversion. No source file is opened for writing.
 use crate::{AudioError, Result};
-use rubato::{FftFixedIn, Resampler};
+use rubato::audioadapter_buffers::direct::SequentialSliceOfVecs;
+use rubato::{Fft, FixedSync, Resampler, WindowFunction};
 use std::fs::File;
 use std::io::{BufWriter, Seek, SeekFrom, Write};
 use std::path::Path;
 use symphonia::core::{
-    audio::SampleBuffer,
-    codecs::{
-        DecoderOptions, CODEC_TYPE_FLAC, CODEC_TYPE_MP3, CODEC_TYPE_PCM_F32LE,
-        CODEC_TYPE_PCM_S16BE, CODEC_TYPE_PCM_S16LE, CODEC_TYPE_PCM_S24BE, CODEC_TYPE_PCM_S24LE,
-        CODEC_TYPE_PCM_S32LE,
+    codecs::audio::{
+        well_known::{
+            CODEC_ID_FLAC, CODEC_ID_MP3, CODEC_ID_PCM_F32LE, CODEC_ID_PCM_S16BE, CODEC_ID_PCM_S16LE,
+            CODEC_ID_PCM_S24BE, CODEC_ID_PCM_S24LE, CODEC_ID_PCM_S32LE,
+        },
+        AudioDecoderOptions,
     },
-    formats::FormatOptions,
+    formats::{probe::Hint, FormatOptions, FormatReader},
     io::{MediaSourceStream, MediaSourceStreamOptions},
     meta::MetadataOptions,
-    probe::Hint,
 };
 
 pub const RATE: u32 = 44_100;
@@ -51,7 +52,7 @@ impl Format {
 fn error(e: impl std::fmt::Display) -> AudioError {
     AudioError::Unsupported(e.to_string())
 }
-fn open(path: &Path) -> Result<(Box<dyn symphonia::core::formats::FormatReader>, crate::aifc::Aifc)> {
+fn open(path: &Path) -> Result<(Box<dyn FormatReader>, crate::aifc::Aifc)> {
     let (source, aifc) = crate::aifc::open(path)?;
     let stream = MediaSourceStream::new(source, MediaSourceStreamOptions::default());
     let mut hint = Hint::new();
@@ -59,17 +60,8 @@ fn open(path: &Path) -> Result<(Box<dyn symphonia::core::formats::FormatReader>,
         hint.with_extension(ext);
     }
     let format = symphonia::default::get_probe()
-        .format(
-            &hint,
-            stream,
-            &FormatOptions {
-                enable_gapless: true,
-                ..Default::default()
-            },
-            &MetadataOptions::default(),
-        )
-        .map_err(|e| error(aifc.describe(e)))?
-        .format;
+        .probe(&hint, stream, FormatOptions::default(), MetadataOptions::default())
+        .map_err(|e| error(aifc.describe(e)))?;
     Ok((format, aifc))
 }
 
@@ -91,28 +83,28 @@ pub struct AudioProperties {
 
 pub fn inspect(path: &Path) -> Result<AudioProperties> {
     let (format, aifc) = open(path)?;
-    let track = format.default_track().ok_or(AudioError::NoTrack)?;
-    let p = &track.codec_params;
+    let (track, p) = crate::audio_track(format.as_ref()).ok_or(AudioError::NoTrack)?;
+    let channels = p.channels.as_ref().map(symphonia::core::audio::Channels::count);
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
     let codec_ok = match ext.as_str() {
-        "mp3" => p.codec == CODEC_TYPE_MP3,
-        "wav" => p.codec == CODEC_TYPE_PCM_S16LE || p.codec == CODEC_TYPE_PCM_S24LE,
+        "mp3" => p.codec == CODEC_ID_MP3,
+        "wav" => p.codec == CODEC_ID_PCM_S16LE || p.codec == CODEC_ID_PCM_S24LE,
         // A player reads the compression type itself, so an alias symphonia
         // is shown past (`in24` for `NONE`) is converted, not copied.
         "aif" | "aiff" => {
-            !aifc.aliased && (p.codec == CODEC_TYPE_PCM_S16BE || p.codec == CODEC_TYPE_PCM_S24BE)
+            !aifc.aliased && (p.codec == CODEC_ID_PCM_S16BE || p.codec == CODEC_ID_PCM_S24BE)
         }
         _ => false,
     };
     Ok(AudioProperties { compatible: codec_ok
         && matches!(p.sample_rate, Some(44_100 | 48_000))
-        && p.channels.is_some_and(|c| matches!(c.count(), 1 | 2)),
+        && matches!(channels, Some(1 | 2)),
         sample_rate: p.sample_rate, bit_depth: p.bits_per_sample,
-        channels: p.channels.and_then(|c| u32::try_from(c.count()).ok()), frames: p.n_frames })
+        channels: channels.and_then(|c| u32::try_from(c).ok()), frames: track.num_frames })
 }
 
 struct Output {
@@ -297,18 +289,17 @@ pub fn convert_observed(source: &Path, destination: &Path, target: Format, progr
 #[allow(clippy::too_many_lines, reason = "linear streaming decode and resample loop")]
 pub fn convert_observed_limited(source: &Path, destination: &Path, target: Format, byte_limit: Option<u64>, progress: &mut dyn FnMut(u64, Option<u64>) -> bool) -> Result<u64> {
     let (mut format, _) = open(source)?;
-    let track = format.default_track().ok_or(AudioError::NoTrack)?;
+    let (track, params) = crate::audio_track(format.as_ref()).ok_or(AudioError::NoTrack)?;
     let track_id = track.id;
-    let params = &track.codec_params;
     let expected_frames = if matches!(
         params.codec,
-        CODEC_TYPE_FLAC
-            | CODEC_TYPE_PCM_S16LE
-            | CODEC_TYPE_PCM_S24LE
-            | CODEC_TYPE_PCM_S32LE
-            | CODEC_TYPE_PCM_F32LE
+        CODEC_ID_FLAC
+            | CODEC_ID_PCM_S16LE
+            | CODEC_ID_PCM_S24LE
+            | CODEC_ID_PCM_S32LE
+            | CODEC_ID_PCM_F32LE
     ) {
-        params.n_frames
+        track.num_frames
     } else {
         None
     };
@@ -319,28 +310,31 @@ pub fn convert_observed_limited(source: &Path, destination: &Path, target: Forma
     // then taken from the first decoded packet.
     let mut channels = params
         .channels
+        .as_ref()
         .map(symphonia::core::audio::Channels::count);
     if rate == 0 {
         return Err(error("unknown sample rate"));
     }
     let mut decoder = symphonia::default::get_codecs()
-        .make(params, &DecoderOptions::default())
+        .make_audio_decoder(params, &AudioDecoderOptions::default().gapless(true))
         .map_err(error)?;
     let mut output = Output::new(destination, target, byte_limit)?;
     let mut resampler = if rate == RATE {
         None
     } else {
-        Some(FftFixedIn::<f32>::new(rate as usize, RATE as usize, CHUNK, 2, 2).map_err(error)?)
+        Some(Fft::<f32>::new_custom(rate as usize, RATE as usize, CHUNK, 2, 2, WindowFunction::BlackmanHarris2, FixedSync::Input).map_err(error)?)
     };
     let mut delay = resampler.as_ref().map_or(0, Resampler::output_delay);
     let mut pending = [Vec::<f32>::new(), Vec::<f32>::new()];
+    let mut samples: Vec<f32> = Vec::new();
     let mut input_frames = 0_u64;
     loop {
         if !progress(input_frames * 1000 / u64::from(rate), expected_frames.map(|n| n * 1000 / u64::from(rate))) {
             return Err(error("Compatibility conversion cancelled"));
         }
         let packet = match format.next_packet() {
-            Ok(p) => p,
+            Ok(Some(p)) => p,
+            Ok(None) => break,
             Err(symphonia::core::errors::Error::IoError(e))
                 if e.kind() == std::io::ErrorKind::UnexpectedEof =>
             {
@@ -348,31 +342,29 @@ pub fn convert_observed_limited(source: &Path, destination: &Path, target: Forma
             }
             Err(e) => return Err(error(e)),
         };
-        if packet.track_id() != track_id {
+        if packet.track_id != track_id {
             continue;
         }
         let audio = decoder.decode(&packet).map_err(error)?;
-        let frame_channels = audio.spec().channels.count();
+        let frame_channels = audio.spec().channels().count();
         let channels = *channels.get_or_insert(frame_channels);
         if !matches!(channels, 1 | 2) {
             return Err(error(
                 "compatibility conversion requires mono or stereo audio",
             ));
         }
-        if audio.spec().rate != rate || frame_channels != channels {
+        if audio.spec().rate() != rate || frame_channels != channels {
             return Err(error("audio format changed mid-track"));
         }
-        let mut samples = SampleBuffer::<f32>::new(audio.capacity() as u64, *audio.spec());
-        samples.copy_interleaved_ref(audio);
-        input_frames += (samples.samples().len() / channels) as u64;
-        for frame in samples.samples().chunks_exact(channels) {
+        audio.copy_to_vec_interleaved(&mut samples);
+        input_frames += (samples.len() / channels) as u64;
+        for frame in samples.chunks_exact(channels) {
             pending[0].push(frame[0]);
             pending[1].push(frame[channels - 1]);
         }
         if let Some(resampler) = &mut resampler {
             while pending[0].len() >= CHUNK {
-                let input = [&pending[0][..CHUNK], &pending[1][..CHUNK]];
-                let converted = resampler.process(&input, None).map_err(error)?;
+                let converted = resample(resampler, &pending)?;
                 emit(
                     &mut output,
                     &converted,
@@ -399,7 +391,7 @@ pub fn convert_observed_limited(source: &Path, destination: &Path, target: Forma
             for channel in &mut pending {
                 channel.resize(CHUNK, 0.0);
             }
-            let converted = resampler.process(&pending, None).map_err(error)?;
+            let converted = resample(resampler, &pending)?;
             emit(&mut output, &converted, &mut delay, target_frames)?;
             for channel in &mut pending {
                 channel.clear();
@@ -408,6 +400,17 @@ pub fn convert_observed_limited(source: &Path, destination: &Path, target: Forma
     }
     output.finish()
 }
+
+/// The first `CHUNK` frames of `input`, resampled.
+fn resample(resampler: &mut Fft<f32>, input: &[Vec<f32>; 2]) -> Result<[Vec<f32>; 2]> {
+    let frames = resampler.output_frames_next();
+    let mut output = [vec![0.0; frames], vec![0.0; frames]];
+    let from = SequentialSliceOfVecs::new(input.as_slice(), 2, CHUNK).map_err(error)?;
+    let mut into = SequentialSliceOfVecs::new_mut(output.as_mut_slice(), 2, frames).map_err(error)?;
+    resampler.process_into_buffer(&from, &mut into, None).map_err(error)?;
+    Ok(output)
+}
+
 fn emit(
     output: &mut Output,
     samples: &[Vec<f32>],

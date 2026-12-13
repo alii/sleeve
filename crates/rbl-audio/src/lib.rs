@@ -17,12 +17,13 @@ pub mod compatibility;
 
 use std::path::Path;
 
-use symphonia::core::audio::SampleBuffer;
-use symphonia::core::codecs::DecoderOptions;
-use symphonia::core::formats::FormatOptions;
+use symphonia::core::codecs::audio::well_known::CODEC_ID_MP3;
+use symphonia::core::codecs::audio::{AudioCodecId, AudioCodecParameters, AudioDecoder, AudioDecoderOptions};
+use symphonia::core::codecs::CodecParameters;
+use symphonia::core::formats::probe::Hint;
+use symphonia::core::formats::{FormatOptions, FormatReader, Track, TrackType};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
-use symphonia::core::probe::Hint;
 
 #[derive(Debug, thiserror::Error)]
 pub enum AudioError {
@@ -35,6 +36,29 @@ pub enum AudioError {
 }
 
 pub type Result<T> = std::result::Result<T, AudioError>;
+
+/// The first audio track with a codec symphonia knows, and its parameters.
+pub fn audio_track(format: &dyn FormatReader) -> Option<(&Track, &AudioCodecParameters)> {
+    let track = format.first_track_known_codec(TrackType::Audio)?;
+    match &track.codec_params {
+        Some(CodecParameters::Audio(params)) => Some((track, params)),
+        _ => None,
+    }
+}
+
+/// How a decoder for anything on rekordbox's timeline is made: nothing is
+/// trimmed. rekordbox plays the silence an MP3 encoder adds at each end, so
+/// its times count from the first frame decoded, that silence included.
+pub fn untrimmed() -> AudioDecoderOptions {
+    AudioDecoderOptions::default().gapless(false)
+}
+
+/// Frames an [`untrimmed`] decoder hands out for a track. symphonia's own
+/// count leaves out the encoder's delay and padding.
+pub fn untrimmed_frames(track: &Track) -> Option<u64> {
+    let silence = u64::from(track.delay.unwrap_or(0)) + u64::from(track.padding.unwrap_or(0));
+    track.num_frames.map(|frames| frames.saturating_add(silence))
+}
 
 /// Mono audio at a known sample rate.
 #[derive(Debug, Clone)]
@@ -92,12 +116,12 @@ pub fn decode_mono(path: &Path, max_secs: Option<f64>) -> Result<Audio> {
 /// tempo and key and only folds the rest into the waveform, so a two-hour
 /// mix is drawn to its end without its samples all being held at once.
 pub struct MonoStream {
-    format: Box<dyn symphonia::core::formats::FormatReader>,
-    decoder: Box<dyn symphonia::core::codecs::Decoder>,
+    format: Box<dyn FormatReader>,
+    decoder: Box<dyn AudioDecoder>,
     track_id: u32,
     sample_rate: u32,
     source_channels: u16,
-    buffer: Option<SampleBuffer<f32>>,
+    interleaved: Vec<f32>,
     mono: Vec<f32>,
     /// The same frames as 16-bit stereo: see [`MonoStream::next_frames`].
     stereo: Vec<[i16; 2]>,
@@ -115,8 +139,8 @@ pub struct MonoStream {
 /// maps differently. Every time analysis writes (beats, cues, waveform
 /// columns) and every time read back for audio is on rekordbox's timeline,
 /// so decoding for either starts this much later. See [`rbl_core::mpeg`].
-fn rekordbox_lead(path: &Path, codec: symphonia::core::codecs::CodecType) -> i64 {
-    if codec != symphonia::core::codecs::CODEC_TYPE_MP3 {
+fn rekordbox_lead(path: &Path, codec: AudioCodecId) -> i64 {
+    if codec != CODEC_ID_MP3 {
         return 0;
     }
     std::fs::File::open(path).map_or(0, |mut file| rbl_core::mpeg::rekordbox_lead_frames(&mut file))
@@ -133,28 +157,23 @@ impl MonoStream {
             hint.with_extension(ext);
         }
 
-        let probed = symphonia::default::get_probe()
-            .format(&hint, stream, &FormatOptions::default(), &MetadataOptions::default())
+        let format = symphonia::default::get_probe()
+            .probe(&hint, stream, FormatOptions::default(), MetadataOptions::default())
             .map_err(|e| AudioError::Unsupported(aifc.describe(e)))?;
-        let format = probed.format;
 
-        let track = format
-            .tracks()
-            .iter()
-            .find(|t| t.codec_params.codec != symphonia::core::codecs::CODEC_TYPE_NULL)
-            .ok_or(AudioError::NoTrack)?;
+        let (track, params) = audio_track(format.as_ref()).ok_or(AudioError::NoTrack)?;
         let track_id = track.id;
         let decoder = symphonia::default::get_codecs()
-            .make(&track.codec_params, &DecoderOptions::default())
+            .make_audio_decoder(params, &untrimmed())
             .map_err(|e| AudioError::Unsupported(e.to_string()))?;
-        let sample_rate = track.codec_params.sample_rate.unwrap_or(44_100);
-        let source_channels = track
-            .codec_params
+        let sample_rate = params.sample_rate.unwrap_or(44_100);
+        let source_channels = params
             .channels
+            .as_ref()
             .map_or(2, |c| u16::try_from(c.count()).unwrap_or(2));
-        let lead = rekordbox_lead(path, track.codec_params.codec);
-        let expected = track.codec_params.n_frames.map(|frames| frames.saturating_add_signed(lead));
-        Ok(Self { format, decoder, track_id, sample_rate, source_channels, buffer: None, mono: Vec::new(), stereo: Vec::new(), lead, expected })
+        let lead = rekordbox_lead(path, params.codec);
+        let expected = untrimmed_frames(track).map(|frames| frames.saturating_add_signed(lead));
+        Ok(Self { format, decoder, track_id, sample_rate, source_channels, interleaved: Vec::new(), mono: Vec::new(), stereo: Vec::new(), lead, expected })
     }
 
     /// How many samples the stream is expected to hand out in all, from the
@@ -185,8 +204,7 @@ impl MonoStream {
 
     /// The next packet's samples, downmixed; `None` at the end of the file.
     ///
-    /// `next_packet` reports the end of the stream as an error, so any error
-    /// there ends it. A damaged packet mid-file is skipped rather than
+    /// An error from `next_packet` ends the stream too. A damaged packet mid-file is skipped rather than
     /// discarding what came before it.
     pub fn next_chunk(&mut self) -> Option<&[f32]> {
         if self.lead > 0 {
@@ -199,8 +217,8 @@ impl MonoStream {
             return Some(&self.mono);
         }
         loop {
-            let packet = self.format.next_packet().ok()?;
-            if packet.track_id() != self.track_id {
+            let packet = self.format.next_packet().ok().flatten()?;
+            if packet.track_id != self.track_id {
                 continue;
             }
             let frames = match self.decoder.decode(&packet) {
@@ -209,7 +227,7 @@ impl MonoStream {
                 // as it does in rekordbox: dropping it would move everything
                 // after it earlier.
                 Err(symphonia::core::errors::Error::DecodeError(_)) => {
-                    let silence = usize::try_from(packet.dur).unwrap_or(0);
+                    let silence = usize::try_from(packet.block_dur().get()).unwrap_or(0);
                     self.mono.clear();
                     self.mono.resize(silence, 0.0);
                     self.stereo.clear();
@@ -222,20 +240,17 @@ impl MonoStream {
                 Err(_) => return None,
             };
 
-            let spec = *frames.spec();
-            self.sample_rate = spec.rate;
-            self.source_channels = u16::try_from(spec.channels.count()).unwrap_or(2);
+            let count = frames.spec().channels().count();
+            self.sample_rate = frames.spec().rate();
+            self.source_channels = u16::try_from(count).unwrap_or(2);
+            frames.copy_to_vec_interleaved(&mut self.interleaved);
 
-            let interleaved =
-                self.buffer.get_or_insert_with(|| SampleBuffer::new(frames.capacity() as u64, spec));
-            interleaved.copy_interleaved_ref(frames);
-
-            let channels = spec.channels.count().max(1);
+            let channels = count.max(1);
             self.mono.clear();
-            self.mono.extend(interleaved.samples().chunks(channels).map(|frame| frame.iter().sum::<f32>() / channels as f32));
+            self.mono.extend(self.interleaved.chunks(channels).map(|frame| frame.iter().sum::<f32>() / channels as f32));
             self.stereo.clear();
             self.stereo.extend(
-                interleaved.samples().chunks(channels).map(|frame| [to_i16(frame[0]), to_i16(*frame.get(1).unwrap_or(&frame[0]))]),
+                self.interleaved.chunks(channels).map(|frame| [to_i16(frame[0]), to_i16(*frame.get(1).unwrap_or(&frame[0]))]),
             );
             if self.drop_lead() {
                 return Some(&self.mono);
@@ -277,33 +292,28 @@ pub fn write_range_wav(source: &Path, from_secs: f64, to_secs: f64, out: &Path) 
     if let Some(ext) = source.extension().and_then(|e| e.to_str()) {
         hint.with_extension(ext);
     }
-    let probed = symphonia::default::get_probe()
-        .format(&hint, stream, &FormatOptions::default(), &MetadataOptions::default())
+    let mut format = symphonia::default::get_probe()
+        .probe(&hint, stream, FormatOptions::default(), MetadataOptions::default())
         .map_err(|e| AudioError::Unsupported(e.to_string()))?;
-    let mut format = probed.format;
-    let track = format
-        .tracks()
-        .iter()
-        .find(|t| t.codec_params.codec != symphonia::core::codecs::CODEC_TYPE_NULL)
-        .ok_or(AudioError::NoTrack)?;
+    let (track, params) = audio_track(format.as_ref()).ok_or(AudioError::NoTrack)?;
     let track_id = track.id;
     let mut decoder = symphonia::default::get_codecs()
-        .make(&track.codec_params, &DecoderOptions::default())
+        .make_audio_decoder(params, &untrimmed())
         .map_err(|e| AudioError::Unsupported(e.to_string()))?;
 
-    let mut sample_rate = track.codec_params.sample_rate.unwrap_or(44_100);
-    let mut channels = track.codec_params.channels.map_or(2, |c| c.count().max(1));
+    let mut sample_rate = params.sample_rate.unwrap_or(44_100);
+    let mut channels = params.channels.as_ref().map_or(2, |c| c.count().max(1));
     // Interleaved frames of the range, as `i16`.
     let mut pcm: Vec<i16> = Vec::new();
-    let mut buffer: Option<SampleBuffer<f32>> = None;
+    let mut interleaved: Vec<f32> = Vec::new();
     // The range is on rekordbox's timeline, where the first decoded frame is
     // at the file's lead; before it is silence. See [`rekordbox_lead`].
-    let lead = rekordbox_lead(source, track.codec_params.codec);
+    let lead = rekordbox_lead(source, params.codec);
     let mut frame_at = lead;
     let mut first = (from_secs * f64::from(sample_rate)) as u64;
     let mut last = (to_secs * f64::from(sample_rate)) as u64;
-    while let Ok(packet) = format.next_packet() {
-        if packet.track_id() != track_id {
+    while let Ok(Some(packet)) = format.next_packet() {
+        if packet.track_id != track_id {
             continue;
         }
         if frame_at > first as i64 && pcm.is_empty() {
@@ -314,20 +324,19 @@ pub fn write_range_wav(source: &Path, from_secs: f64, to_secs: f64, out: &Path) 
         let silent: Vec<f32>;
         let samples = match decoder.decode(&packet) {
             Ok(frames) => {
-                let spec = *frames.spec();
-                if spec.rate != sample_rate {
-                    sample_rate = spec.rate;
+                let rate = frames.spec().rate();
+                if rate != sample_rate {
+                    sample_rate = rate;
                     first = (from_secs * f64::from(sample_rate)) as u64;
                     last = (to_secs * f64::from(sample_rate)) as u64;
                 }
-                channels = spec.channels.count().max(1);
-                let interleaved = buffer.get_or_insert_with(|| SampleBuffer::new(frames.capacity() as u64, spec));
-                interleaved.copy_interleaved_ref(frames);
-                interleaved.samples()
+                channels = frames.spec().channels().count().max(1);
+                frames.copy_to_vec_interleaved(&mut interleaved);
+                interleaved.as_slice()
             }
             // A damaged packet keeps its place, in silence, as in rekordbox.
             Err(symphonia::core::errors::Error::DecodeError(_)) => {
-                silent = vec![0.0; usize::try_from(packet.dur).unwrap_or(0) * channels];
+                silent = vec![0.0; usize::try_from(packet.block_dur().get()).unwrap_or(0) * channels];
                 &silent
             }
             Err(_) => break,
@@ -613,17 +622,15 @@ mod tests {
         let file = std::fs::File::open(path).unwrap();
         let stream = MediaSourceStream::new(Box::new(file), Default::default());
         let mut format = symphonia::default::get_probe()
-            .format(&Hint::new(), stream, &FormatOptions::default(), &MetadataOptions::default())
-            .unwrap()
-            .format;
-        let track = format.default_track().unwrap().clone();
-        let mut decoder = symphonia::default::get_codecs().make(&track.codec_params, &DecoderOptions::default()).unwrap();
+            .probe(&Hint::new(), stream, FormatOptions::default(), MetadataOptions::default())
+            .unwrap();
+        let mut decoder = symphonia::default::get_codecs().make_audio_decoder(audio_track(format.as_ref()).unwrap().1, &untrimmed()).unwrap();
         let mut mono = Vec::new();
-        while let Ok(packet) = format.next_packet() {
+        let mut buffer: Vec<f32> = Vec::new();
+        while let Ok(Some(packet)) = format.next_packet() {
             let Ok(decoded) = decoder.decode(&packet) else { continue };
-            let mut buffer = SampleBuffer::<f32>::new(decoded.capacity() as u64, *decoded.spec());
-            buffer.copy_interleaved_ref(decoded);
-            mono.extend(buffer.samples().chunks(2).map(|f| f.iter().sum::<f32>() / 2.0));
+            decoded.copy_to_vec_interleaved(&mut buffer);
+            mono.extend(buffer.chunks(2).map(|f| f.iter().sum::<f32>() / 2.0));
         }
         mono
     }

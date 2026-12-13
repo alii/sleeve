@@ -66,9 +66,15 @@ pub enum KeyTagError {
     Verify(String),
 }
 
-impl From<lofty::error::LoftyError> for KeyTagError {
-    fn from(e: lofty::error::LoftyError) -> Self {
-        Self::Tag(e.to_string())
+impl From<lofty::error::FileParseError> for KeyTagError {
+    fn from(e: lofty::error::FileParseError) -> Self {
+        Self::Tag(crate::import::full_reason(&e))
+    }
+}
+
+impl From<lofty::error::FileEncodingError> for KeyTagError {
+    fn from(e: lofty::error::FileEncodingError) -> Self {
+        Self::Tag(crate::import::full_reason(&e))
     }
 }
 
@@ -368,7 +374,7 @@ fn read_id3(path: &Path, format: Format) -> Result<Option<Id3v2Tag>> {
 /// The first `TKEY` frame's text and encoding.
 fn tkey(tag: &Id3v2Tag) -> Option<(String, TextEncoding)> {
     tag.into_iter().find_map(|frame| match frame {
-        Frame::Text(text) if text.id().as_str() == TKEY => Some((text.value.clone(), text.encoding)),
+        Frame::Text(text) if text.id().as_str() == TKEY => Some((text.value.clone().into_owned(), text.encoding)),
         _ => None,
     })
 }

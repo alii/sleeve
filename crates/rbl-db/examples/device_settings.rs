@@ -16,7 +16,7 @@ fn dump(conn: &rusqlite::Connection, sql: &str) {
             return;
         }
     };
-    let names: Vec<String> = stmt.column_names().iter().map(|s| (*s).to_owned()).collect();
+    let names: Vec<String> = stmt.column_names().map(str::to_owned).collect();
     println!("  {}", names.join(" | "));
     let mut rows = stmt.query([]).unwrap();
     while let Ok(Some(row)) = rows.next() {

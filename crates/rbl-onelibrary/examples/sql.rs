@@ -10,7 +10,7 @@ fn main() {
     let library = rbl_onelibrary::ExportLibrary::open_read_only(std::path::Path::new(&path)).expect("open");
     let conn = library.connection();
     let mut stmt = conn.prepare(&sql).expect("prepare");
-    let columns: Vec<String> = stmt.column_names().iter().map(|c| (*c).to_owned()).collect();
+    let columns: Vec<String> = stmt.column_names().map(str::to_owned).collect();
     println!("{}", columns.join(" | "));
     let rows = stmt
         .query_map([], |r| {

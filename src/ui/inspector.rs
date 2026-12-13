@@ -287,8 +287,11 @@ fn stat_ink(label: &str, value: String, ink: rune::Color, k: &Kit) -> El {
 fn edit_field(s: &App, label: &str, r: rbl_index::Row, id: &str, f: Field, k: &Kit) -> El {
     if !s.is_editing(id, f, true) {
         let value = s.shown(r, f).map_or_else(|| s.stored_value(r, f), str::to_owned);
+        let value = shown_value(&value);
         let id = id.to_owned();
-        return field(label, &value, k).key(format!("insp-field-{label}")).help("Double-click to edit").on_double_press(move |s: &mut App| s.start_edit(&id, f, true));
+        // Named for what it holds: without a label, the tooltip would be its name.
+        let name = format!("{label} {value}");
+        return field(label, value, k).key(format!("insp-field-{label}")).label(name).help("Double-click to edit").on_double_press(move |s: &mut App| s.start_edit(&id, f, true));
     }
     row()
         .w_full()
@@ -327,8 +330,13 @@ pub fn edit_box(s: &App, font: rune::TextStyle, k: &Kit) -> El {
     row().grow(1.0).min_w(0.0).px(8.0).py(2.0).radius(4.0).fill(c.layer_02).border(1.0, c.border_base).center_y().child(input)
 }
 
+/// What a detail shows for `value`: a dash when it's empty.
+fn shown_value(value: &str) -> &str {
+    if value.is_empty() { "–" } else { value }
+}
+
 fn field(label: &str, value: &str, k: &Kit) -> El {
-    let value = if value.is_empty() { "–" } else { value };
+    let value = shown_value(value);
     row()
         .w_full()
         .py(6.0)

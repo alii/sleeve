@@ -8,7 +8,7 @@ fn main() {
     conn.pragma_update(None, "legacy", 4).unwrap();
     conn.pragma_update(None, "key", rbl_db::key::derive_password("FJ9s0iA+hiPZgURNVQNg+Aj/UQ41IlitwloFsPnU3sISVHn5EVNQwthYGuUdAryEcCzJZHnZ5Q7JoupTY9FDRw==").unwrap()).unwrap();
     let mut st = conn.prepare(&sql).unwrap();
-    let names: Vec<String> = st.column_names().iter().map(|s| s.to_string()).collect();
+    let names: Vec<String> = st.column_names().map(str::to_owned).collect();
     let mut rows = st.query([]).unwrap();
     while let Some(r) = rows.next().unwrap() {
         let mut m = serde_json::Map::new();

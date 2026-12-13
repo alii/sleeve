@@ -814,6 +814,20 @@ impl Engine {
         self.seek_with_pre_roll(deck, frames, pre_roll);
     }
 
+    /// Blocks until each deck thread has applied every command sent to it
+    /// before this call.
+    ///
+    /// A test hook: seeks, loads and scrubs reach the deck thread as queued
+    /// commands, and a test that reads the clock straight after one can read
+    /// it before the thread has applied it. Nothing in the app needs to wait
+    /// like this.
+    #[doc(hidden)]
+    pub fn wait_for_commands(&self) {
+        for deck in &self.decks {
+            deck.sync();
+        }
+    }
+
     pub fn snapshot(&self) -> Snapshot {
         let a = self.decks.first().map(|d| d.clock().snapshot()).unwrap_or_default_snapshot();
         let b = self.decks.get(1).map(|d| d.clock().snapshot()).unwrap_or_default_snapshot();
