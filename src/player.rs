@@ -364,7 +364,7 @@ impl Player {
             }
         }
         let Some(engine) = &self.engine else { return changed };
-        let snap = engine.snapshot().a;
+        let mut snap = engine.snapshot().a;
         if let Some(at) = self.pending
             && snap.loaded
             && snap.load_id == self.request
@@ -372,6 +372,9 @@ impl Player {
             self.pending = None;
             seek(engine, snap, at);
             engine.play(Deck::A);
+            // The one above is from before it started. Believed, it would say the deck is paused,
+            // and a paused deck isn't looked at again until something else happens.
+            snap = engine.snapshot().a;
         }
         if self.pending.is_none() && self.engine_has_deck_track() && snap.load_id == self.request {
             let playing = snap.playing && !snap.played_out;
@@ -407,6 +410,52 @@ fn seek(engine: &Engine, _snap: rbl_deck::DeckSnapshot, at: f64) {
 
 #[cfg(test)]
 mod probe {
+    use super::Player;
+
+    /// Plays a song the way the app does, looking at the player again only while it says it's
+    /// playing. Needs an audio output, and plays silently.
+    /// `SLEEVE_AUTOPLAY=1 cargo test the_playhead_starts -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn the_playhead_starts_by_itself() {
+        let path = std::env::temp_dir().join(format!("sleeve-start-{}.wav", std::process::id()));
+        let (rate, secs) = (44_100u32, 20u32);
+        let data = rate * secs * 4;
+        let mut wav = Vec::new();
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&[1, 0, 2, 0]);
+        wav.extend_from_slice(&rate.to_le_bytes());
+        wav.extend_from_slice(&(rate * 4).to_le_bytes());
+        wav.extend_from_slice(&[4, 0, 16, 0]);
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&data.to_le_bytes());
+        wav.resize(wav.len() + data as usize, 0);
+        std::fs::write(&path, wav).unwrap();
+
+        let mut stuck = 0;
+        for round in 0..10 {
+            let mut player = Player::default();
+            player.open(None);
+            while player.engine().is_none() {
+                assert!(player.error.is_none(), "{:?}", player.error);
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            player.play("song", path.clone(), None);
+            let began = std::time::Instant::now();
+            while player.playing && began.elapsed().as_secs_f64() < 1.5 {
+                player.tick();
+                std::thread::sleep(std::time::Duration::from_millis(33));
+            }
+            println!("round {round}: says playing {}, playhead moving {}, after {:?}", player.playing, player.anchor.moving, began.elapsed());
+            stuck += usize::from(!(player.playing && player.anchor.moving));
+        }
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(stuck, 0, "the playhead got stuck");
+    }
+
     /// Plays a real track for two seconds and prints what reached the output. Read-only.
     /// `SLEEVE_PROBE=/path/to/song cargo test probe_sound -- --ignored --nocapture`
     #[test]
