@@ -214,6 +214,7 @@ fn write(selection: &Selection, stick: &Path, name: &str, volume: &VolumeIdentit
         .find(|d| d.mount_point == stick)
         .and_then(|d| rbl_export::ExportRoot::for_file_system(&d.file_system));
     let options = rbl_export::ExportOptions {
+        fallback_name: name,
         sync: Some(&selection.sync),
         root,
         keep_unlisted: true,
@@ -774,6 +775,8 @@ mod tests {
         assert!(stick.0.join("PIONEER/rekordbox/export.pdb").is_file());
         let seen = rbl_devices::inspect(&stick.0).expect("the stick holds an export");
         assert_eq!((seen.tracks, seen.ours), (3, true));
+        let settings = rbl_devices::settings::read(&stick.0).library.expect("the stick's settings");
+        assert_eq!(settings.device_name, stick.0.file_name().unwrap().to_string_lossy(), "the stick is named after its volume");
 
         // Stopped before it starts, an exported stick is byte for byte as it was.
         let before = files(&stick.0);
