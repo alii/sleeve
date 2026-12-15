@@ -12,6 +12,7 @@ pub mod titlebar;
 pub mod tracks;
 pub mod update;
 mod usb_settings;
+mod usb_tracks;
 
 use rune::{Cx, El, KeyEvent, Spring, Tx, col, el, row, text};
 use rune_kit::shell::{self, PaneMotion, SidebarToggle, SplitView, Toolbar};
@@ -39,7 +40,9 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     }
     let c = &k.c;
 
+    let list_w = cx.layout_size("tracks-area").map_or(1200.0, |z| z[0]);
     let main: El = match &s.lib {
+        _ if let Some(u) = &s.usb_library => usb_tracks::build(s, u, list_w, k),
         LibState::Loading => centred(text("Opening your library…").font(k.ty.ui).color(c.text_muted)),
         LibState::Failed(e) => centred(
             col()
@@ -50,7 +53,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
                 .child(text(e.clone()).font(k.ty.ui).color(c.text_base).wrap().align(rune::Align::Center)),
         ),
         LibState::Ready(_) if s.rows.is_empty() => empty(s, k),
-        LibState::Ready(_) => tracks::build(s, cx.layout_size("tracks-area").map_or(1200.0, |z| z[0]), k),
+        LibState::Ready(_) => tracks::build(s, list_w, k),
     };
     // The panel's width, read off the footer, which always spans it.
     let panel_w = cx.layout_size("statusbar").map_or(740.0, |z| z[0]);
@@ -71,14 +74,14 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         .leading_icon(&icons::SEARCH)
         .width(Some(if panel_w < NO_TITLE_W { 100.0 } else if tight { 116.0 } else if panel_w < 760.0 { 160.0 } else { 240.0 }))
         .on_edit(|s: &mut App| &mut s.search)
-        .on_change(|s: &mut App, _| s.refresh_rows());
+        .on_change(|s: &mut App, _| s.search_changed());
     // The clear button shows only with something to clear. Rune draws it; what it does is ours.
     let search = if s.search.text.is_empty() {
         search
     } else {
         search.clear_button().on_action(|s: &mut App, _| {
             s.search = rune::TextEdit::new("");
-            s.refresh_rows();
+            s.search_changed();
         })
     };
     let search = search.build(k).key("search");
@@ -119,8 +122,11 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let frame = 0.0;
     let chrome = titlebar::build(s, cx, k, frame, &mut layer);
     // The chevron sits flush against Analyse, so the two read as one split button.
-    let analyse = row().center_y().child(analyse).child(analyse_more(s, k, &mut layer));
-    let filter = filters::button(s, tight, k, &mut layer);
+    // Both act on the library, so they're gone while a stick's songs are on screen.
+    let actions = s.usb_library.is_none().then(|| {
+        let analyse = row().center_y().child(analyse).child(analyse_more(s, k, &mut layer));
+        [analyse, filters::button(s, tight, k, &mut layer)]
+    });
     // On Windows the caption buttons sit over the window's top-right corner. With the inspector
     // open they're over its top, which starts lower; with it closed, over the toolbar's end,
     // which makes room.
@@ -134,7 +140,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     // Left out rather than left empty: Rune keeps room for whatever is there.
     let toolbar = if panel_w < NO_TITLE_W { Toolbar::new() } else { Toolbar::new().leading(heading) };
     let toolbar = toolbar
-        .trailing(row().gap(8.0).center_y().child(analyse).child(filter).child(search).child(inspector_toggle).children(clear_caption));
+        .trailing(row().gap(8.0).center_y().children(actions.into_iter().flatten()).child(search).child(inspector_toggle).children(clear_caption));
 
     // A stick's settings share the sidebar with the library, under it.
     let mut left = sidebar::build(s, k);
@@ -147,7 +153,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
             .min_h(0.0)
             .child(col().w_full().grow(2.0).flex_basis(0.0).min_h(0.0).child(left))
             .child(el().w_full().h(1.0).fill(c.border_muted))
-            .child(col().key("usb-pane").w_full().grow(3.0).flex_basis(0.0).min_h(0.0).child(settings));
+            .child(if s.usb.folded { col().key("usb-pane").w_full().child(settings) } else { col().key("usb-pane").w_full().grow(3.0).flex_basis(0.0).min_h(0.0).child(settings) });
     }
     let split = SplitView::new(main)
         .sidebar(&s.sidebar, |s: &mut App| &mut s.sidebar, left)
@@ -288,6 +294,9 @@ fn drop_veil(s: &App, k: &Kit) -> El {
 }
 
 fn title(s: &App) -> String {
+    if s.usb_library.is_some() {
+        return s.usb_list_name().unwrap_or_default();
+    }
     match (s.browse, s.loaded()) {
         (Browse::Collection, _) => "Collection".into(),
         (Browse::Playlist(id), Some(_)) => s.tree.iter().find(|n| n.id == id).map_or_else(String::new, |n| n.name.clone()),

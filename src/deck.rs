@@ -465,6 +465,9 @@ impl App {
     pub fn locate_deck(&mut self, tx: &mut Tx) {
         let Some(id) = self.player.track.clone() else { return };
         let Some(row) = self.deck_row() else { return };
+        if self.usb_library.take().is_some() {
+            self.refresh_rows();
+        }
         if !self.rows.contains(&row) {
             self.search = rune::TextEdit::new("");
             self.browse = crate::library::Browse::Collection;

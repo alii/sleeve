@@ -8,13 +8,16 @@ use crate::metadata::Field;
 use crate::library;
 use crate::ui::{icons, tracks};
 
-const ART: f32 = 268.0;
+pub const ART: f32 = 268.0;
 const WAVE_H: f32 = 56.0;
 /// The waveform's pixel size: the panel's width and height at 2×.
 pub const WAVE_PX: (usize, usize) = (536, 112);
 
 /// `wave_size` is the waveform strip's size on the last frame, for its playhead.
 pub fn build(s: &App, wave_size: Option<[f32; 2]>, k: &Kit) -> El {
+    if let Some(u) = &s.usb_library {
+        return crate::ui::usb_tracks::details(u, k);
+    }
     let c = &k.c;
     let (Some(l), Some(r)) = (s.loaded(), s.focused_row()) else {
         return col()
@@ -265,11 +268,11 @@ fn cue_list(s: &App, r: rbl_index::Row, title: &str, key: &str, items: Vec<CueIt
     list
 }
 
-fn stat(label: &str, value: String, k: &Kit) -> El {
+pub fn stat(label: &str, value: String, k: &Kit) -> El {
     stat_ink(label, value, k.c.text_base, k)
 }
 
-fn stat_ink(label: &str, value: String, ink: rune::Color, k: &Kit) -> El {
+pub fn stat_ink(label: &str, value: String, ink: rune::Color, k: &Kit) -> El {
     let value = if value.is_empty() { "–".to_owned() } else { value };
     col()
         .grow(1.0)
@@ -334,7 +337,7 @@ fn shown_value(value: &str) -> &str {
     if value.is_empty() { "–" } else { value }
 }
 
-fn field(label: &str, value: &str, k: &Kit) -> El {
+pub fn field(label: &str, value: &str, k: &Kit) -> El {
     let value = shown_value(value);
     row()
         .w_full()

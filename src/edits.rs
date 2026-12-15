@@ -122,6 +122,7 @@ impl App {
         if let Some(id) = self.rename_next.take()
             && self.tree.iter().any(|n| n.id == id)
         {
+            self.usb_library = None;
             self.browse = Browse::Playlist(id);
             self.table.clear_selection();
             self.start_rename(id);

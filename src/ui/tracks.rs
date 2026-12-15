@@ -175,11 +175,11 @@ fn editable_cell(s: &App, row_ix: rbl_index::Row, field: Field, f: &library::Tra
 }
 
 /// A number in the readout face, so columns of them line up.
-fn num(s: String, ink: Color) -> El {
+pub fn num(s: String, ink: Color) -> El {
     text(s).font(crate::ui::theme::digits(12.0)).color(ink)
 }
 
-fn stars(n: u8, k: &Kit) -> El {
+pub fn stars(n: u8, k: &Kit) -> El {
     (0..5).fold(row().gap(1.0).center_y(), |r, i| {
         let on = i < n;
         let icon = if on { k.glyph_star_filled() } else { k.glyph_star() };
@@ -189,7 +189,7 @@ fn stars(n: u8, k: &Kit) -> El {
 
 /// A key in Camelot notation with its note name beside it. The bar's colour is its place on the
 /// wheel, so keys that mix well share a colour family.
-fn key_mark(label: String, name: String, ink: Color, k: &Kit) -> El {
+pub fn key_mark(label: String, name: String, ink: Color, k: &Kit) -> El {
     let font = rune::TextStyle { size: 11.0, ..k.ty.mono };
     row()
         .gap(7.0)

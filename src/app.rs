@@ -120,6 +120,8 @@ pub struct App {
     pub confirm: Option<crate::edits::Confirm>,
     /// The stick whose settings are open under the library.
     pub usb: crate::usb_settings::UsbPanel,
+    /// The stick whose songs are in the main list, in place of the library's.
+    pub usb_library: Option<crate::usb_library::UsbLibrary>,
     /// A playlist being made, and the id its job hands back.
     pub(crate) created: Option<(crate::jobs::JobId, crate::edits::Slot<String>)>,
     /// A playlist just made, to open and name once the library is read again.
@@ -216,6 +218,7 @@ impl App {
             shown_columns: Default::default(),
             confirm: None,
             usb: crate::usb_settings::UsbPanel::default(),
+            usb_library: None,
             created: None,
             rename_next: None,
             shown: (0, 0, 0, 0),
@@ -403,9 +406,11 @@ impl App {
             self.sticks = sticks;
             self.sticks_rx = None;
             self.usb_sticks_changed();
+            self.usb_library_sticks_changed();
             changed = true;
         }
         changed |= self.poll_usb();
+        changed |= self.poll_usb_library();
         let (finished, moved) = self.jobs.drain(clock);
         changed |= moved;
         if let Some((job, id, at)) = self.fetch.clone()
@@ -549,7 +554,17 @@ impl App {
         self.rows = self.base_rows.iter().copied().filter(|&r| self.filters.keeps(&index, r, None)).collect();
     }
 
+    /// Whether this is the list on screen: not while a stick's songs are.
+    pub fn is_browsing(&self, b: Browse) -> bool {
+        self.browse == b && self.usb_library.is_none()
+    }
+
     pub fn browse_to(&mut self, b: Browse, tx: &mut Tx) {
+        // Back from a stick's songs, the library's list is searched for what's in the box now.
+        if self.usb_library.take().is_some() && self.browse == b {
+            self.refresh_rows();
+            return;
+        }
         if self.browse == b {
             return;
         }
@@ -558,6 +573,12 @@ impl App {
         self.refresh_rows();
         // A new list starts at its top.
         tx.scroll_to_instant("tracks", 0.0, 0.0);
+    }
+
+    /// The search box changed: whichever list is on screen follows it.
+    pub fn search_changed(&mut self) {
+        self.refresh_rows();
+        self.search_usb();
     }
 
     pub fn set_sort(&mut self, col: &str, dir: SortDir) {
@@ -620,6 +641,10 @@ impl App {
     /// selected only the tracks in view that have never been analysed. A click with nothing
     /// selected must never redo grids someone fixed by hand.
     pub fn analyse_rows(&self) -> Vec<Row> {
+        // With a stick's songs on screen, the library's are out of sight.
+        if self.usb_library.is_some() {
+            return Vec::new();
+        }
         let sel = self.selected_rows();
         if !sel.is_empty() {
             return sel;
@@ -698,6 +723,9 @@ impl App {
     /// The playlist a drop on the track list goes into: the one on screen, if it's a plain
     /// playlist rather than a folder or a smart one.
     pub fn drop_playlist(&self) -> Option<u64> {
+        if self.usb_library.is_some() {
+            return None;
+        }
         match self.browse {
             Browse::Playlist(id) => self.tree.iter().find(|n| n.id == id && n.kind == crate::library::PlaylistKind::Playlist).map(|n| n.id),
             Browse::Collection => None,
@@ -772,6 +800,10 @@ impl App {
 
     /// Plays or pauses the track in the details panel. `at` (0 to 1) starts it from there.
     pub fn play_focused(&mut self, at: Option<f64>, tx: &mut Tx) {
+        // The library's song isn't on screen while a stick's are, so it mustn't start.
+        if self.usb_library.is_some() {
+            return;
+        }
         if let Some(id) = self.table.cursor().map(str::to_owned) {
             self.play_track(&id, at, tx);
         }
@@ -787,6 +819,20 @@ impl App {
     }
 
     pub fn summary(&self) -> String {
+        if let Some(u) = &self.usb_library {
+            if u.library().is_none() {
+                return String::new();
+            }
+            let sel = u.selected();
+            let count = crate::ui::sidebar::thousands;
+            let secs = |rows: &mut dyn Iterator<Item = u32>| library::long_duration(rows.map(u64::from).sum());
+            return if sel.len() > 1 {
+                format!("{} of {} selected · {}", count(sel.len()), count(u.rows.len()), secs(&mut sel.iter().map(|r| r.duration_sec)))
+            } else {
+                let noun = if u.rows.len() == 1 { "track" } else { "tracks" };
+                format!("{} {noun} · {}", count(u.rows.len()), secs(&mut u.rows.iter().map(|r| r.duration_sec)))
+            };
+        }
         match &self.lib {
             LibState::Loading => "Opening your library…".into(),
             LibState::Failed(e) => e.clone(),

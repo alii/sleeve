@@ -134,6 +134,75 @@ pub fn usb(s: &mut App) {
     s.usb.shown = Some(dir);
 }
 
+/// Exports a few made-up songs and playlists to the folder standing in for a stick.
+pub fn fill_stick(dir: &std::path::Path) -> Result<(), String> {
+    use rbl_export::{SourcePlaylist, SourceTrack};
+    const SONGS: [(&str, &str, &str, &str, u32, u16); 6] = [
+        ("Halcyon Drift", "Mira Vale", "Slow Weather", "Am", 12_400, 372),
+        ("Undertow (Dub)", "Northbound", "Undertow", "Fm", 12_600, 415),
+        ("Paper Orbit", "Kite Season", "Paper Orbit", "C", 12_850, 298),
+        ("Glass Harbour", "Mira Vale", "Slow Weather", "Dm", 12_200, 351),
+        ("Night Ferry", "Olive Tran", "Crossings", "Gm", 13_000, 390),
+        ("Second Sun", "Northbound", "Undertow", "Em", 12_700, 342),
+    ];
+    let files = dir.with_extension("songs");
+    std::fs::create_dir_all(&files).map_err(|e| e.to_string())?;
+    let mut tracks = Vec::new();
+    for (id, (title, artist, album, key, bpm, secs)) in (1..).zip(SONGS) {
+        let path = files.join(format!("{title}.mp3"));
+        std::fs::write(&path, format!("not really a song, but this is {title}")).map_err(|e| e.to_string())?;
+        tracks.push(SourceTrack {
+            id,
+            source_path: path,
+            title: title.into(),
+            artist: artist.into(),
+            album: album.into(),
+            key: key.into(),
+            genre: "House".into(),
+            date_added: "2026-11-02".into(),
+            bpm_x100: bpm,
+            duration_sec: secs,
+            rating: u8::try_from(id % 6).unwrap_or(0),
+            ..SourceTrack::default()
+        });
+    }
+    let list = |id, name: &str, parent_id, folder, songs: &[usize]| SourcePlaylist { id, name: name.into(), parent_id, folder, track_indices: songs.to_vec(), ..SourcePlaylist::default() };
+    let playlists = [list(1, "Saturday", 0, true, &[]), list(2, "Warm up", 1, false, &[3, 0, 1]), list(3, "Peak time", 1, false, &[4, 2, 5]), list(4, "Closers", 0, false, &[1, 4])];
+    let done = rbl_export::export(dir, &tracks, &playlists).map(|_| ()).map_err(|e| e.to_string());
+    let _ = std::fs::remove_dir_all(&files);
+    done
+}
+
+/// A stick's songs in the main list, with one selected.
+pub fn usb_songs(s: &mut App) {
+    usb(s);
+    let root = std::env::temp_dir().join(format!("sleeve-scene-{}", std::process::id()));
+    let dir = root.join("KINGSTON");
+    let _ = std::fs::create_dir_all(&dir);
+    if let Err(e) = fill_stick(&dir) {
+        eprintln!("sleeve: couldn't make the pretend USB: {e}");
+    }
+    s.usb.folded = true;
+    s.open_usb_library(dir);
+    s.read_usb_library_now();
+    let _ = std::fs::remove_dir_all(&root);
+    if let Some(u) = &mut s.usb_library {
+        u.table.select("2");
+    }
+}
+
+/// One of its playlists.
+pub fn usb_playlist(s: &mut App) {
+    usb_songs(s);
+    let id = s.usb_library.as_ref().and_then(|u| u.library()?.nodes.iter().find(|n| !n.folder).map(|n| n.id));
+    if let Some(id) = id {
+        s.show_usb_list(crate::usb_library::List::Playlist(id));
+        if let Some(u) = &mut s.usb_library {
+            u.table.select("1");
+        }
+    }
+}
+
 /// The same stick, with a name on the player that isn't the computer's, a change to save and a menu's entries showing.
 pub fn usb_changed(s: &mut App) {
     usb(s);
