@@ -434,6 +434,29 @@ fn the_pdb_property_row_names_the_stick_and_keeps_its_background_colour() {
 }
 
 #[test]
+fn a_stick_with_no_name_takes_the_fallback_and_a_named_one_keeps_its_own() {
+    use rbl_onelibrary::settings::StickSettings;
+
+    let src = tempfile::tempdir().unwrap();
+    let dest = common::stick();
+    let tracks = vec![track(src.path(), 1, "One", "A")];
+    let export = |fallback_name: &str| {
+        let options = rbl_export::ExportOptions { fallback_name, ..Default::default() };
+        rbl_export::export_with_options(dest.path(), &tracks, &[], &[], &options, &mut |_| {}).unwrap();
+        let root = dest.path().join("PIONEER/rekordbox");
+        let pdb = rbl_pdb::Pdb::parse(&std::fs::read(root.join("export.pdb")).unwrap()).unwrap().property().unwrap();
+        let one = StickSettings::read(&root.join("exportLibrary.db")).unwrap();
+        assert_eq!(pdb.device_name, one.device_name, "both libraries carry the same name");
+        one.device_name
+    };
+
+    assert_eq!(export(""), "");
+    // Nothing else changed, and the name still has to reach a stick exported without one.
+    assert_eq!(export("BIMBOS"), "BIMBOS");
+    assert_eq!(export("OTHER"), "BIMBOS");
+}
+
+#[test]
 fn a_blank_stick_is_given_the_database_folders_rekordbox_creates_on_connect() {
     let stick = common::stick();
     assert!(rbl_export::create_library(stick.path(), None, &[], None).expect("create"), "a blank stick gets a database");

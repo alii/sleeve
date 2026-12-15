@@ -1049,6 +1049,9 @@ impl CompatibilityFormat {
 #[derive(Default)]
 pub struct ExportOptions<'a> {
     pub defaults: Option<&'a rbl_onelibrary::settings::StickSettings>,
+    /// The device name to write when neither the stick nor `defaults` has one. An XDJ-AZ on
+    /// firmware 1.23 listed a test export as a source once its blank name was filled in.
+    pub fallback_name: &'a str,
     pub sync: Option<&'a SyncSource>,
     pub compatibility: Option<CompatibilityFormat>,
     pub root: Option<ExportRoot>,
@@ -1113,7 +1116,7 @@ fn export_cancellable_inner(
     let _inspection = incremental::Inspection::new();
     let started = std::time::Instant::now();
     let requested_tracks = tracks;
-    let &ExportOptions { defaults, sync, compatibility, root, keep_unlisted: _, settings_files, cache, expected_volume, verify_all, db_id_override, my_tag_master_db_id_override } = options;
+    let &ExportOptions { defaults, fallback_name, sync, compatibility, root, keep_unlisted: _, settings_files, cache, expected_volume, verify_all, db_id_override, my_tag_master_db_id_override } = options;
     if let Some(volume) = expected_volume { volume.check(destination)?; }
     if destination.exists() && !destination.is_dir() {
         return Err(ExportError::NotADirectory(destination.to_owned()));
@@ -1998,6 +2001,7 @@ fn export_cancellable_inner(
     let settings = if existing_database.exists() {
         Some(rbl_onelibrary::settings::StickSettings::read(&existing_database).map_err(|e| one_library_error(&e))?)
     } else { None };
+    let settings = with_fallback_name(settings, defaults, fallback_name);
     // The artwork table names the small image of each; a player derives the
     // others from the same name [ASSUME: what the `artwork` row of a
     // rekordbox export names, of the four files it writes per image].
@@ -2556,6 +2560,21 @@ fn write_artwork(destination: &Path, existing: &Path, root_name: &str, id: u32, 
         }
     }
     Ok(written)
+}
+
+/// `settings`, named `fallback` if neither they nor `defaults` carry a device name.
+fn with_fallback_name(
+    settings: Option<rbl_onelibrary::settings::StickSettings>,
+    defaults: Option<&rbl_onelibrary::settings::StickSettings>,
+    fallback: &str,
+) -> Option<rbl_onelibrary::settings::StickSettings> {
+    let named = settings.as_ref().or(defaults).is_some_and(|s| !s.device_name.trim().is_empty());
+    if named || fallback.trim().is_empty() {
+        return settings;
+    }
+    let mut settings = settings.or_else(|| defaults.cloned()).unwrap_or_default();
+    fallback.trim().clone_into(&mut settings.device_name);
+    Some(settings)
 }
 
 /// Writes `exportLibrary.db` beside `export.pdb`.
