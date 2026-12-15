@@ -31,6 +31,7 @@ SHOTS = [
     ("selected-light", "selected", "light", "1280x800", None),
     ("busy", "busy", "dark", "1280x800", None),
     ("activity", "activity", "dark", "1280x800", None),
+    ("busy-smallest", "busy", "light", "820x520", None),
     ("playing", "playing", "dark", "1280x800", None),
     ("playing-narrow", "playing", "light", "900x600", None),
     ("playing-smallest", "playing", "dark", "820x520", None),

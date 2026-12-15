@@ -642,18 +642,30 @@ impl App {
     /// Starts a job that analyses `analyse_rows`. Each press makes its own job with its own stop
     /// button.
     /// Clicking a job's chip: opens the Activity panel, with the log showing if the job failed
-    /// or logged a problem. Clicking it again closes the panel.
+    /// or logged a problem.
     pub fn open_job(&mut self, id: crate::jobs::JobId) {
-        if self.activity_open && (self.log_open == Some(id) || self.log_open.is_none()) {
-            self.activity_open = false;
-            return;
-        }
         self.activity_open = true;
         let troubled = self.jobs.get(id).is_some_and(|j| {
             matches!(j.phase, crate::jobs::Phase::Done { outcome: crate::jobs::Outcome::Failed(_), .. }) || j.log.iter().any(|l| l.level == crate::jobs::Level::Error)
         });
-        if troubled {
-            self.log_open = Some(id);
+        self.log_open = troubled.then_some(id);
+    }
+
+    pub fn dismiss_job(&mut self, id: crate::jobs::JobId) {
+        self.jobs.dismiss(id);
+        self.close_empty_activity();
+    }
+
+    pub fn clear_finished_jobs(&mut self) {
+        self.jobs.clear_finished();
+        self.close_empty_activity();
+    }
+
+    /// With its last job gone the Activity panel is closed, or the next job would open it.
+    fn close_empty_activity(&mut self) {
+        if self.jobs.list().is_empty() {
+            self.activity_open = false;
+            self.log_open = None;
         }
     }
 

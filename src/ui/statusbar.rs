@@ -1,5 +1,6 @@
 //! The panel's footer: what's in view on the left, and one chip per job on the right. Chips
-//! that don't fit fold into "+N more", and the Activity panel above the footer lists every job.
+//! that don't fit are left out. The Activity button at the end opens a panel above the footer that
+//! lists every job.
 //!
 //! Each chip and each Activity row is built from one `Job`, and everything in it is keyed by
 //! that job's id. Its stop button captures that id and nothing else, so it can only ever stop
@@ -15,37 +16,24 @@ use crate::ui::tracks::INSET;
 
 pub const HEIGHT: f32 = 32.0;
 /// A compact chip's width, so the footer knows how many fit.
-const CHIP_W: f32 = 236.0;
+const CHIP_W: f32 = 220.0;
 /// Room the summary on the left keeps before chips take over.
 const SUMMARY_W: f32 = 150.0;
-/// The "+N more" button's width.
-const MORE_W: f32 = 76.0;
+/// Room for the Activity button.
+const TOGGLE_W: f32 = 96.0;
 
 pub fn build(s: &App, width: f32, k: &Kit) -> El {
     let c = &k.c;
     let summary = text(s.summary()).key("status-summary").font(k.ty.small).color(c.text_muted).truncate();
 
     let jobs = s.jobs.list();
-    let free = width - 2.0 * INSET - SUMMARY_W;
-    let fits = |n: usize| n as f32 * (CHIP_W + 6.0) <= free;
-    let shown = if fits(jobs.len()) { jobs.len() } else { (0..jobs.len()).rev().find(|&n| n as f32 * (CHIP_W + 6.0) + MORE_W <= free).unwrap_or(0).max(1) };
-    let hidden = jobs.len() - shown;
-    let mut chips = row().key("status-jobs").gap(6.0).center_y();
-    if hidden > 0 {
-        let label = format!("+{hidden} more");
-        chips = chips.child(
-            rune_kit::Button::new(label)
-                .variant(rune_kit::ButtonVariant::Ghost)
-                .control_size(ControlSize::Small)
-                .expanded(s.activity_open)
-                .on_press(|s: &mut App| s.activity_open ^= true)
-                .build(k)
-                .key("status-more"),
-        );
-    }
+    let free = width - 2.0 * INSET - SUMMARY_W - TOGGLE_W;
+    // With the Activity panel open every job is in it, so the footer doesn't repeat them.
+    let shown = if s.activity_open { 0 } else { jobs.len().min((free.max(0.0) / (CHIP_W + 6.0)) as usize) };
     // The newest jobs stay in the footer; older ones fold away first.
-    for job in &jobs[hidden..] {
-        chips = chips.child(chip(job, k));
+    let mut chips = row().key("status-jobs").gap(6.0).center_y().children(jobs[jobs.len() - shown..].iter().map(|job| chip(job, k)));
+    if !jobs.is_empty() {
+        chips = chips.child(toggle(s.activity_open, jobs, shown == 0, k));
     }
 
     row()
@@ -59,6 +47,25 @@ pub fn build(s: &App, width: f32, k: &Kit) -> El {
         .child(col().min_w(0.0).shrink().child(summary))
         .child(spacer())
         .child(chips)
+}
+
+/// Opens and closes the Activity panel. It stays in the corner either way, and its arrow points
+/// the way the panel will go. With no room for chips (`alone`) it wears the newest job's mark.
+fn toggle(open: bool, jobs: &[Job], alone: bool, k: &Kit) -> El {
+    let arrow = if open { &rune_kit::glyphs::CHEVRON_DOWN } else { &rune_kit::glyphs::CHEVRON_UP };
+    let mut button = rune_kit::Button::new(format!("Activity {}", jobs.len()));
+    if alone && !open && let Some(job) = jobs.last() {
+        button = button.leading(face(job, k).0);
+    }
+    button
+        .variant(if open { rune_kit::ButtonVariant::Neutral } else { rune_kit::ButtonVariant::Ghost })
+        .control_size(ControlSize::Small)
+        .trailing_with(move |ink| rune::icon(arrow, 12.0).color(ink))
+        .expanded(open)
+        .help(if open { "Close activity" } else { "Show everything Sleeve is doing or has done" })
+        .on_press(|s: &mut App| s.activity_open ^= true)
+        .build(k)
+        .key("activity-toggle")
 }
 
 /// How a job looks right now: its leading mark, its line of text and that text's colour.
@@ -90,7 +97,7 @@ fn action(job: &Job, k: &Kit) -> El {
             .variant(IconButtonVariant::GhostMuted)
             .control_size(ControlSize::Small)
             .label("Dismiss")
-            .on_press(move |s: &mut App| s.jobs.dismiss(id))
+            .on_press(move |s: &mut App| s.dismiss_job(id))
             .build(k),
     }
 }
@@ -191,7 +198,7 @@ pub fn activity(s: &App, k: &Kit) -> Option<El> {
                 .variant(rune_kit::ButtonVariant::Ghost)
                 .control_size(ControlSize::Small)
                 .disabled(!s.jobs.any_finished())
-                .on_press(|s: &mut App| s.jobs.clear_finished())
+                .on_press(|s: &mut App| s.clear_finished_jobs())
                 .build(k)
                 .key("activity-clear"),
         )
@@ -371,8 +378,8 @@ mod tests {
         }
     }
 
-    /// With more jobs than fit, the extras fold into "+N more", and the Activity panel gives
-    /// every job its own stop button there too.
+    /// With more jobs than fit, the oldest leave the footer, and the Activity panel gives every
+    /// job its own stop button there too.
     #[test]
     fn folded_jobs_stop_one_at_a_time_from_activity() {
         let mut app = App::new();
@@ -384,12 +391,38 @@ mod tests {
             rt.frame(1.0 / 60.0);
         }
         assert!(rt.find(&ids[0].key("chip")).is_none(), "the oldest job folds away");
-        press(&mut rt, "status-more");
+        press(&mut rt, "activity-toggle");
         assert!(rt.state.activity_open);
         press(&mut rt, &ids[0].key("activity-action"));
         assert_eq!(rt.state.jobs.get(ids[0]).unwrap().phase, Phase::Stopping);
         for id in &ids[1..] {
             assert_eq!(rt.state.jobs.get(*id).unwrap().phase, Phase::Running);
         }
+    }
+
+    /// Dismissing the last job closes the panel, so the next job doesn't open it by itself.
+    #[test]
+    fn an_emptied_activity_panel_stays_closed_for_the_next_job() {
+        let mut app = App::new();
+        let done = || Phase::Done { outcome: crate::jobs::Outcome::Completed("Saved.".into()), at: 0.0 };
+        let first = app.jobs.stage(JobKind::Edit, "Saving", "", 1, Some(1), done());
+        let second = app.jobs.stage(JobKind::Edit, "Saving", "", 1, Some(1), done());
+        let mut rt = Runtime::new(app, crate::ui::view, (1280.0, 800.0), Env { system_dark: true, scale: 2.0 });
+        rt.frame(0.0);
+        press(&mut rt, "activity-toggle");
+        assert!(rt.find(&first.key("chip")).is_none(), "the footer doesn't repeat the open panel");
+        press(&mut rt, &first.key("activity-action"));
+        assert!(rt.state.activity_open, "there's still a job to show");
+        press(&mut rt, &second.key("activity-action"));
+        assert!(!rt.state.activity_open);
+        let next = rt.state.jobs.stage(JobKind::Export, "Exporting to KINGSTON", "", 1, Some(10), Phase::Running);
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+        assert!(!rt.state.activity_open && rt.find(&next.key("chip")).is_some(), "the new job stays in the footer");
+        press(&mut rt, "activity-toggle");
+        assert!(rt.state.activity_open, "the button opens it again");
+        press(&mut rt, "activity-toggle");
+        assert!(!rt.state.activity_open, "and closes it");
+        assert!(rt.find(&next.key("chip")).is_some());
     }
 }
