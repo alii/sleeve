@@ -16,6 +16,8 @@ pub struct Loaded {
     pub index: Arc<Index>,
     /// Bumped on every reload, so views built from an older index are known to be stale.
     pub generation: u64,
+    /// How the library's files were when this was read.
+    pub stamp: Stamp,
 }
 
 /// Where to load from.
@@ -61,10 +63,22 @@ pub fn load(source: &Source) -> Result<Loaded, LoadError> {
 
 /// Reads the library again from where it already is.
 pub fn reload(location: LibraryLocation, generation: u64) -> Result<Loaded, LoadError> {
+    // Taken first: a change while it's being read then counts as one not seen yet.
+    let stamp = stamp(&location);
     let db = rbl_db::Library::open(location.clone(), OpenMode::ReadOnly).map_err(LoadError::Open)?;
     let (index, _) = rbl_index::load(&db).map_err(LoadError::Read)?;
     let store = Arc::new(crate::store::Store::new(location.clone()));
-    Ok(Loaded { location, store, index: Arc::new(index), generation })
+    Ok(Loaded { location, store, index: Arc::new(index), generation, stamp })
+}
+
+/// When the library's file and the log beside it were last written, and how long they are. A
+/// change shows that something, such as rekordbox, has written to the library.
+pub type Stamp = [Option<(std::time::SystemTime, u64)>; 2];
+
+pub fn stamp(location: &LibraryLocation) -> Stamp {
+    let mut log = location.master_db.clone().into_os_string();
+    log.push("-wal");
+    [location.master_db.as_path(), Path::new(&log)].map(|p| std::fs::metadata(p).ok().and_then(|m| Some((m.modified().ok()?, m.len()))))
 }
 
 fn fixture(dir: &Path) -> Result<LibraryLocation, crate::demo::DemoError> {
@@ -277,5 +291,27 @@ mod icloud_probe_paths {
             .filter(|p| crate::icloud::is_evicted(p))
             .min_by_key(|p| std::fs::metadata(p).map(|m| m.len()).unwrap_or(u64::MAX));
         println!("PATH {}", best.unwrap().display());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rbl_db::fixture;
+
+    #[test]
+    fn a_library_another_app_wrote_to_is_noticed() {
+        let dir = std::env::temp_dir().join(format!("sleeve-stamp-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let location = fixture::build(&dir, fixture::Shape { tracks: 2, ..Default::default() }).unwrap();
+        // Reading a library must not look like a change to it, or every look would read it again.
+        let first = reload(location.clone(), 1).unwrap();
+        let again = reload(location.clone(), 2).unwrap();
+        assert_eq!(first.stamp, again.stamp);
+        assert_eq!(stamp(&location), again.stamp);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fixture::point_at_audio(&location, 0, "/tmp/other.mp3", 200).unwrap();
+        assert_ne!(stamp(&location), again.stamp);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
