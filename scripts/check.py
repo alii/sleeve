@@ -21,7 +21,7 @@ BIN = ROOT / "target/debug/sleeve"
 SCALE = 2
 
 # Where main.rs puts the traffic lights: the left edge and top of the first light, in points.
-LIGHTS = (26.0, 25.0)
+LIGHTS = (18, 17)
 
 SHOTS = [
     # name, scene, theme, size, script
