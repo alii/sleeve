@@ -14,7 +14,7 @@ use crate::app::App;
 use crate::edits::{Confirm, songs};
 use crate::export::Asked;
 use crate::library::{Browse, PlaylistKind};
-use crate::usb_copy::Wanted;
+use crate::usb_copy::{Grid, Wanted};
 
 /// Which menu is open.
 #[derive(Clone, Debug)]
@@ -209,7 +209,7 @@ fn stick(s: &App, mount: &std::path::Path, menu: Menu) -> Menu {
     menu.item(act(export_all, move |s, _| s.export(Asked::playlists(all.clone()), to.clone())).disabled(busy || none))
         .item(act("Copy everything to your library", move |s, _| {
             s.open_usb(from.clone());
-            s.copy_from_usb(Wanted::Everything);
+            s.copy_from_usb(Wanted::Everything, Grid::Keep);
         }).disabled(busy || !open))
         .item(act("USB settings…", move |s, _| s.show_usb(set.clone())))
         .separator()
@@ -226,8 +226,9 @@ fn on_stick(s: &App, what: &Wanted, menu: Menu) -> Menu {
     };
     let busy = s.exporting_to(&u.mount);
     let none = matches!(what, Wanted::Songs(ids) if ids.is_empty());
-    let what = what.clone();
-    menu.item(act(if busy { format!("{label} (busy…)") } else { label }, move |s, _| s.copy_from_usb(what.clone())).disabled(busy || none))
+    let (keep, again) = (what.clone(), what.clone());
+    menu.item(act(if busy { format!("{label} (busy…)") } else { label }, move |s, _| s.copy_from_usb(keep.clone(), Grid::Keep)).description("Keeps the beat grids from the USB").disabled(busy || none))
+        .item(act("Copy and analyse again", move |s, _| s.copy_from_usb(again.clone(), Grid::Analyse)).description("Makes new beat grids. Cues stay as they are").disabled(busy || none))
 }
 
 fn hot_cue(s: &App, slot: u8, menu: Menu) -> Menu {

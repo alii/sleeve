@@ -33,6 +33,15 @@ pub enum Wanted {
     Everything,
 }
 
+/// Where a copied song's beat grid and waveforms come from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Grid {
+    /// The stick's, so one fixed by hand stays fixed.
+    Keep,
+    /// Sleeve analyses the song again once it's copied.
+    Analyse,
+}
+
 impl Wanted {
     /// The playlists and folders to make, parents first, and every song needed, once each.
     fn plan(&self, l: &Library) -> (Vec<usize>, Vec<u32>) {
@@ -93,8 +102,9 @@ impl From<WriteError> for Trouble {
     }
 }
 
-/// The job's work. Songs that came without a grid land in `unanalysed`, for the app to analyse.
-pub fn run(store: &Store, mount: &Path, l: &Library, wanted: &Wanted, unanalysed: &Mutex<Vec<analysis::Track>>, rep: &mut Reporter) -> Outcome {
+/// The job's work. Songs that came without a grid, or whose grid isn't wanted, land in
+/// `unanalysed`, for the app to analyse.
+pub fn run(store: &Store, mount: &Path, l: &Library, wanted: &Wanted, grid: Grid, unanalysed: &Mutex<Vec<analysis::Track>>, rep: &mut Reporter) -> Outcome {
     if let Some(why) = store.refusal() {
         return Outcome::Failed(why.into());
     }
@@ -125,7 +135,7 @@ pub fn run(store: &Store, mount: &Path, l: &Library, wanted: &Wanted, unanalysed
         }
         rep.progress(n as u64, Some(total), track.title.clone());
         let none = Vec::new();
-        match song(store, library_id, &folder, &mut files, track, cues.get(&track.id).unwrap_or(&none), unanalysed, rep) {
+        match song(store, library_id, &folder, &mut files, track, cues.get(&track.id).unwrap_or(&none), grid, unanalysed, rep) {
             Ok(Song::Copied(id)) => {
                 copied += 1;
                 ids.insert(track.id, id);
@@ -180,7 +190,7 @@ pub fn run(store: &Store, mount: &Path, l: &Library, wanted: &Wanted, unanalysed
 
 /// Copies one song and adds it to the library with everything the stick knows about it.
 #[allow(clippy::too_many_arguments)]
-fn song(store: &Store, library_id: u64, folder: &Path, files: &mut StickFiles, t: &Track, cues: &[ExportCue], unanalysed: &Mutex<Vec<analysis::Track>>, rep: &Reporter) -> Result<Song, Trouble> {
+fn song(store: &Store, library_id: u64, folder: &Path, files: &mut StickFiles, t: &Track, cues: &[ExportCue], grid: Grid, unanalysed: &Mutex<Vec<analysis::Track>>, rep: &Reporter) -> Result<Song, Trouble> {
     // Exported from this very library, and still in it.
     if library_id != 0 && t.master_db_id == library_id {
         let id = t.master_content_id.to_string();
@@ -237,8 +247,8 @@ fn song(store: &Store, library_id: u64, folder: &Path, files: &mut StickFiles, t
     {
         warn("cover", &e);
     }
-    let grid = safe(files, &t.analysis_path).map(|dat| analysis::adopt(store, &id, &path, &dat, t.bpm_x100, &t.key));
-    match grid {
+    let brought = safe(files, &t.analysis_path).filter(|_| grid == Grid::Keep).map(|dat| analysis::adopt(store, &id, &path, &dat, t.bpm_x100, &t.key));
+    match brought {
         Some(Ok(())) => {}
         other => {
             if let Some(Err(e)) = other {
@@ -443,7 +453,7 @@ fn cues_by_track(mount: &Path, l: &Library) -> Result<BTreeMap<u32, Vec<ExportCu
 
 impl App {
     /// Copies songs or playlists off the stick on screen into the library, as a job.
-    pub fn copy_from_usb(&mut self, wanted: Wanted) {
+    pub fn copy_from_usb(&mut self, wanted: Wanted, grid: Grid) {
         let Some(u) = &self.usb_library else { return };
         let (Some(contents), mount) = (u.library().cloned(), u.mount.clone()) else { return };
         if self.exporting_to(&mount) {
@@ -453,7 +463,7 @@ impl App {
         let name = self.sticks.iter().find(|s| s.mount == mount).map_or_else(|| "USB".to_owned(), |s| s.name.clone());
         let unanalysed = crate::import::Added::default();
         let (out, from) = (Arc::clone(&unanalysed), mount.clone());
-        let job = self.jobs.spawn(JobKind::UsbCopy, format!("Copying from {name}"), move |rep| run(&store, &from, &contents, &wanted, &out, rep));
+        let job = self.jobs.spawn(JobKind::UsbCopy, format!("Copying from {name}"), move |rep| run(&store, &from, &contents, &wanted, grid, &out, rep));
         // The stick can't be ejected or written to while it's being read.
         self.export_targets.insert(job, mount);
         self.analyse_after(job, unanalysed);
@@ -501,12 +511,12 @@ mod tests {
         mount
     }
 
-    fn copy(store: &Arc<Store>, mount: &Path, wanted: Wanted) -> (Phase, usize) {
+    fn copy(store: &Arc<Store>, mount: &Path, wanted: Wanted, grid: Grid) -> (Phase, usize) {
         let l = device_library::read(mount, Format::OneLibrary).unwrap();
         let (s, m, out) = (store.clone(), mount.to_owned(), crate::import::Added::default());
         let left = out.clone();
         let mut jobs = Jobs::default();
-        let id = jobs.spawn(JobKind::UsbCopy, "c", move |rep| run(&s, &m, &l, &wanted, &out, rep));
+        let id = jobs.spawn(JobKind::UsbCopy, "c", move |rep| run(&s, &m, &l, &wanted, grid, &out, rep));
         let phase = wait(&mut jobs, id);
         let n = left.lock().unwrap().len();
         (phase, n)
@@ -539,7 +549,7 @@ mod tests {
         let l = device_library::read(&mount, Format::OneLibrary).unwrap();
         let folder = l.nodes.iter().find(|n| n.folder).unwrap().id;
 
-        let (phase, unanalysed) = copy(&store, &mount, Wanted::Playlist(folder));
+        let (phase, unanalysed) = copy(&store, &mount, Wanted::Playlist(folder), Grid::Keep);
         assert_eq!(said(&phase), "Copied 2 songs, added 1 playlist");
         // The second song has no grid on the stick, so it's left to analyse.
         assert_eq!(unanalysed, 1);
@@ -572,11 +582,25 @@ mod tests {
         drop(pl);
 
         // Again: no song twice, and the list beside the first one rather than over it.
-        let (phase, _) = copy(&store, &mount, Wanted::Playlist(folder));
+        let (phase, _) = copy(&store, &mount, Wanted::Playlist(folder), Grid::Keep);
         assert_eq!(said(&phase), "2 songs already in your library, added 1 playlist");
         let mut after = BTreeMap::new();
         all_files(&mount, &mut after);
         assert!(before == after, "the stick was changed");
+    }
+
+    #[test]
+    fn songs_to_analyse_again_keep_their_cues_but_not_the_grid() {
+        let (dir, store) = setup("usb-copy-fresh", 1);
+        let mount = stick(&dir, &store, 999);
+        let (phase, unanalysed) = copy(&store, &mount, Wanted::Everything, Grid::Analyse);
+        assert_eq!(said(&phase), "Copied 2 songs, added 1 playlist");
+        assert_eq!(unanalysed, 2);
+        let db = rbl_db::Library::open(store.location.clone(), rbl_db::OpenMode::ReadOnly).unwrap();
+        let index = rbl_index::load(&db).unwrap().0;
+        let first = (0..index.len()).find(|&i| index.title.get(i) == "Halcyon Drift").unwrap();
+        assert!(index.analysis_path.get(first).is_empty());
+        assert_eq!(index.cues_of(u32::try_from(first).unwrap()).len(), 3);
     }
 
     #[test]
@@ -593,7 +617,7 @@ mod tests {
         let id = l.tracks[0].id;
         let (s, m) = (store.clone(), mount.clone());
         let mut jobs = Jobs::default();
-        let job = jobs.spawn(JobKind::UsbCopy, "c", move |rep| run(&s, &m, &l, &Wanted::Songs(vec![id]), &Mutex::default(), rep));
+        let job = jobs.spawn(JobKind::UsbCopy, "c", move |rep| run(&s, &m, &l, &Wanted::Songs(vec![id]), Grid::Keep, &Mutex::default(), rep));
         assert_eq!(said(&wait(&mut jobs, job)), "1 song already in your library");
         assert!(!dir.join("lib/Music").exists());
     }
