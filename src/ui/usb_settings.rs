@@ -1,72 +1,105 @@
-//! The USB settings dialog: what a stick tells the player to show.
+//! The right-hand panel for a USB stick: what it tells the player to show.
+
+use std::path::Path;
 
 use rbl_devices::settings::{KeyDisplay, OverviewWaveform, WaveformColor, WaveformPosition};
 use rune::{El, col, el, row, spacer, text};
-use rune_kit::{Button, ButtonVariant, Checkbox, ControlSize, Dialog, IconButton, IconButtonVariant, Kit, SegmentedControl, Select, SelectOption, TextInput, popover};
+use rune_kit::shell::SidebarHeader;
+use rune_kit::{Button, ButtonVariant, Checkbox, ControlSize, IconButton, IconButtonVariant, Kit, SegmentedControl, Select, SelectOption, TextInput};
 
 use crate::app::App;
+use crate::ui::icons;
+use crate::ui::sidebar::bytes;
 use crate::ui::tracks::track_color;
-use crate::usb_settings::{Tab, UsbSettings};
+use crate::usb_settings::{Section, Tab, UsbSettings};
 
 const BACKGROUNDS: [&str; 9] = ["Default", "Pink", "Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple"];
 
-pub fn dialog(s: &App, k: &Kit, layer: &mut Vec<El>) {
-    let Some(u) = &s.usb_settings else { return };
-    let on_tab = Tab::ALL.iter().position(|t| t.0 == u.tab);
-    let tabs = SegmentedControl::new(&Tab::ALL.map(|t| t.1), on_tab)
-        .label("USB settings")
-        .width(None)
-        .on_pick(|s: &mut App, i, _| {
-            if let (Some(u), Some(t)) = (&mut s.usb_settings, Tab::ALL.get(i)) {
-                u.tab = t.0;
-            }
-        })
-        .build(k)
-        .key("usb-tabs");
-    let mut selects = Vec::new();
-    let body = match u.tab {
-        Tab::Display => display(u, k),
-        Tab::Browse => slots(u, Tab::Browse, "What you can browse by on the player, in this order.", None, k),
-        Tab::Sort => {
-            let column = column(u, k, &mut selects);
-            slots(u, Tab::Sort, "How you can sort songs on the player, in this order.", Some(column), k)
+/// `mount`'s name, space and settings, in place of the track details.
+pub fn panel(s: &App, mount: &Path, k: &Kit, layer: &mut Vec<El>) -> El {
+    let stick = s.sticks.iter().find(|d| d.mount == mount);
+    let name = stick.map_or_else(|| mount.file_name().map_or_else(|| "USB".to_owned(), |n| n.to_string_lossy().into_owned()), |d| d.name.clone());
+    let space = stick.map(|d| format!("{} free of {} · {}", bytes(d.free_bytes), bytes(d.total_bytes), d.file_system));
+    let tracks = stick.and_then(|d| d.export.as_ref()).map_or(0, |e| e.tracks);
+    let mut about = col().w_full().gap(2.0).child(text(name).key("usb-title").font(k.ty.body_medium).color(k.c.text_base).wrap());
+    about = about.children(space.map(|t| text(t).font(k.ty.small).color(k.c.text_muted)));
+    if tracks > 0 {
+        about = about.child(text(if tracks == 1 { "1 track on it".to_owned() } else { format!("{tracks} tracks on it") }).font(k.ty.small).color(k.c.text_muted));
+    }
+    let head = row().w_full().gap(12.0).child(el().size(40.0, 40.0).radius(k.radius.md).fill(k.c.layer_02).center().child(rune::icon(&icons::USB, 20.0).color(k.c.icon_muted))).child(about.grow(1.0).min_w(0.0));
+    let mut body = col().key("usb-body").w_full().padding(16.0).gap(16.0).child(head);
+    let Some(u) = s.usb.current() else {
+        let note = s.usb.problem.clone().unwrap_or_else(|| "Reading its settings…".to_owned());
+        return col().key("usb-panel").w_full().h_full().child(body.child(text(note).font(k.ty.small).color(k.c.text_muted).w_full().wrap()));
+    };
+    body = body.child(display(u, k));
+    for (section, title) in [(Section::Browse, "Browse menu"), (Section::Sort, "Sort menu"), (Section::Colours, "Colour names")] {
+        let open = s.usb.open.contains(&section);
+        let header = SidebarHeader::new(title)
+            .collapsed(!open)
+            .on_toggle(move |s: &mut App, _| {
+                if open {
+                    s.usb.open.retain(|o| *o != section);
+                } else {
+                    s.usb.open.push(section);
+                }
+            })
+            .build(k)
+            .key(format!("usb-section-{title}"));
+        let mut part = col().w_full().gap(6.0).child(header);
+        if open {
+            part = part.child(match section {
+                Section::Browse => slots(u, Tab::Browse, "What you can browse by on the player, in this order.", None, k),
+                Section::Sort => {
+                    let column = column(u, k, layer);
+                    slots(u, Tab::Sort, "How you can sort songs on the player, in this order.", Some(column), k)
+                }
+                Section::Colours => colours(u, k),
+            });
         }
-        Tab::Colours => colours(u, k),
-    };
+        body = body.child(part);
+    }
     let busy = s.exporting_to(&u.mount);
-    let note = if busy {
-        "Wait for the export to finish."
-    } else if u.can_save() {
-        ""
-    } else {
-        "Give the USB a name. Some players may not show one without."
-    };
-    let buttons = row()
-        .w_full()
-        .gap(8.0)
-        .center_y()
-        .child(text(note).font(k.ty.small).color(k.c.text_muted))
-        .child(spacer())
-        .child(Button::new("Cancel").variant(ButtonVariant::Outline).on_press(|s: &mut App| s.usb_settings = None).build(k).key("usb-cancel"))
-        .child(Button::new("Save").variant(ButtonVariant::Contrast).disabled(busy || !u.can_save()).on_press(|s: &mut App| s.save_usb_settings()).build(k).key("usb-save"));
-    let content = col().w_full().px(16.0).pb(16.0).gap(16.0).child(tabs).child(col().w_full().h(336.0).min_h(0.0).child(body)).child(buttons);
-    let title = u.mount.file_name().map_or_else(|| "USB settings".to_owned(), |n| format!("Settings for {}", n.to_string_lossy()));
-    Dialog::new("usb-settings", title).width(540.0).fit().open(true).on_close(|s: &mut App| s.usb_settings = None).child(content).build(k, layer);
-    layer.extend(selects);
+    let mut out = col().key("usb-panel").w_full().h_full().min_h(0.0).child(col().key("usb-scroll").w_full().grow(1.0).min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(body));
+    if u.is_changed() {
+        let note = if s.usb.is_saving() {
+            "Saving…"
+        } else if busy {
+            "Wait for the export to finish."
+        } else if u.can_save() {
+            "Not saved yet"
+        } else {
+            "Give it a name first"
+        };
+        out = out.child(
+            row()
+                .key("usb-footer")
+                .w_full()
+                .px(16.0)
+                .py(12.0)
+                .gap(8.0)
+                .center_y()
+                .child(text(note).font(k.ty.small).color(k.c.text_muted).truncate().shrink())
+                .child(spacer())
+                .child(Button::new("Revert").variant(ButtonVariant::Outline).disabled(s.usb.is_saving()).on_press(|s: &mut App| s.revert_usb()).build(k).key("usb-revert"))
+                .child(Button::new("Save").variant(ButtonVariant::Contrast).disabled(busy || !u.can_save()).on_press(|s: &mut App| s.save_usb()).build(k).key("usb-save")),
+        );
+    }
+    out
 }
 
-/// A setting's name on the left and its control on the right.
+/// A setting's name above its control: the panel is narrow.
 fn setting(label: &str, control: El, k: &Kit) -> El {
-    row().w_full().min_h(32.0).gap(16.0).center_y().child(text(label).font(k.ty.ui).color(k.c.text_base)).child(spacer()).child(control)
+    col().w_full().gap(6.0).child(text(label).font(k.ty.small).color(k.c.text_muted)).child(control)
 }
 
 /// A choice that changes one display setting.
 fn choice(key: &str, label: &str, options: &[&str], on: usize, set: impl Fn(&mut rbl_devices::settings::DevSetting, usize) + Clone + 'static, k: &Kit) -> El {
     let control = SegmentedControl::new(options, Some(on))
         .label(label)
-        .fit()
+        .width(None)
         .on_pick(move |s: &mut App, i, _| {
-            if let Some(dev) = s.usb_settings.as_mut().and_then(|u| u.dev.as_mut()) {
+            if let Some(dev) = s.usb.settings.as_mut().and_then(|u| u.dev.as_mut()) {
                 set(dev, i);
             }
         })
@@ -78,8 +111,11 @@ fn choice(key: &str, label: &str, options: &[&str], on: usize, set: impl Fn(&mut
 fn display(u: &UsbSettings, k: &Kit) -> El {
     let name = TextInput::new(&u.name)
         .placeholder("Name")
-        .width(Some(240.0))
-        .on_edit(|s: &mut App| s.usb_settings.as_mut().map_or(&mut s.rename, |u| &mut u.name))
+        .width(None)
+        .on_edit(|s: &mut App| match &mut s.usb.settings {
+            Some(u) => &mut u.name,
+            None => &mut s.usb.spare,
+        })
         .build(k)
         .key("usb-name");
     let picked = usize::try_from(u.background()).unwrap_or(0);
@@ -97,7 +133,7 @@ fn display(u: &UsbSettings, k: &Kit) -> El {
             .checked(i == picked)
             .help(*label)
             .on_press(move |s: &mut App| {
-                if let Some(u) = &mut s.usb_settings {
+                if let Some(u) = &mut s.usb.settings {
                     u.set_background(i64::try_from(i).unwrap_or(0));
                 }
             })
@@ -105,7 +141,7 @@ fn display(u: &UsbSettings, k: &Kit) -> El {
     });
     let mut out = col().w_full().gap(8.0).child(setting("Name on the player", name, k)).child(setting(
         "Background colour",
-        row().key("usb-background").role("radiogroup").label("Background colour").gap(2.0).children(swatches),
+        row().key("usb-background").role("radiogroup").label("Background colour").w_full().justify_between().children(swatches),
         k,
     ));
     let Some(dev) = &u.dev else {
@@ -118,7 +154,7 @@ fn display(u: &UsbSettings, k: &Kit) -> El {
     let at = |found: Option<usize>| found.unwrap_or(0);
     out = out
         .child(choice("usb-wave", "Waveform colour", &["Blue", "RGB", "3-band"], at(COLOURS.iter().position(|v| *v == dev.color)), |d, i| d.color = COLOURS[i], k))
-        .child(choice("usb-key", "Key style", &["Classic (Am)", "Alphanumeric (8A)"], at(KEYS.iter().position(|v| *v == dev.key_display)), |d, i| d.key_display = KEYS[i], k))
+        .child(choice("usb-key", "Key style (Am or 8A)", &["Classic", "Alphanumeric"], at(KEYS.iter().position(|v| *v == dev.key_display)), |d, i| d.key_display = KEYS[i], k))
         .child(choice("usb-overview", "Overview waveform", &["Half", "Full"], at(OVERVIEWS.iter().position(|v| *v == dev.overview)), |d, i| d.overview = OVERVIEWS[i], k))
         .child(choice("usb-position", "Play marker", &["Centre", "Left"], at(POSITIONS.iter().position(|v| *v == dev.position)), |d, i| d.position = POSITIONS[i], k));
     out.child(text("Some players use their own setting instead of the USB's.").font(k.ty.small).color(k.c.text_faint).w_full().wrap())
@@ -142,9 +178,12 @@ fn column(u: &UsbSettings, k: &Kit, layer: &mut Vec<El>) -> El {
     let select = Select::options("usb-column", options)
         .label("Extra column beside the title")
         .current(Some(&current))
-        .open_state(&u.column, |s: &mut App| s.usb_settings.as_mut().map_or(&mut s.usb_column_spare, |u| &mut u.column))
+        .open_state(&u.column, |s: &mut App| match &mut s.usb.settings {
+            Some(u) => &mut u.column,
+            None => &mut s.usb.spare_select,
+        })
         .on_choose(|s: &mut App, id, _| {
-            if let Some(u) = &mut s.usb_settings {
+            if let Some(u) = &mut s.usb.settings {
                 u.library.sub_column = id.parse().ok();
             }
         })
@@ -162,7 +201,7 @@ fn slots(u: &UsbSettings, tab: Tab, about: &str, extra: Option<El>, k: &Kit) -> 
         let check = Checkbox::new(slot.visible)
             .label(name.clone())
             .on_toggle(move |s: &mut App| {
-                if let Some(u) = &mut s.usb_settings {
+                if let Some(u) = &mut s.usb.settings {
                     u.toggle_slot(tab, id);
                 }
             })
@@ -179,7 +218,7 @@ fn slots(u: &UsbSettings, tab: Tab, about: &str, extra: Option<El>, k: &Kit) -> 
                         .help(label)
                         .disabled(off)
                         .on_press(move |s: &mut App| {
-                            if let Some(u) = &mut s.usb_settings {
+                            if let Some(u) = &mut s.usb.settings {
                                 u.move_slot(tab, id, up);
                             }
                         })
@@ -192,12 +231,10 @@ fn slots(u: &UsbSettings, tab: Tab, about: &str, extra: Option<El>, k: &Kit) -> 
     }
     col()
         .w_full()
-        .h_full()
-        .min_h(0.0)
         .gap(8.0)
         .child(text(about).font(k.ty.small).color(k.c.text_muted).w_full().wrap())
         .children(extra)
-        .child(popover::fit_scroll(rows))
+        .child(rows)
 }
 
 fn colours(u: &UsbSettings, k: &Kit) -> El {
@@ -206,12 +243,11 @@ fn colours(u: &UsbSettings, k: &Kit) -> El {
         let label = BACKGROUNDS.get(i + 1).copied().unwrap_or("Colour");
         let field = TextInput::new(edit)
             .placeholder(label)
-            .width(Some(300.0))
-            .on_edit(move |s: &mut App| s.usb_settings.as_mut().and_then(|u| u.colours.get_mut(i)).map_or(&mut s.rename, |e| e))
+            .width(None)
+            .on_edit(move |s: &mut App| s.usb.settings.as_mut().and_then(|u| u.colours.get_mut(i)).unwrap_or(&mut s.usb.spare))
             .build(k)
             .key(format!("usb-colour-{i}"));
-        let name = row().gap(10.0).center_y().child(el().size(12.0, 12.0).radius(6.0).fill(ink)).child(text(label).font(k.ty.ui).color(k.c.text_base));
-        row().w_full().gap(16.0).center_y().child(name).child(spacer()).child(field)
+        row().w_full().gap(10.0).center_y().child(el().size(12.0, 12.0).radius(6.0).fill(ink).help(label)).child(field.grow(1.0))
     });
     col().w_full().gap(8.0).child(text("What each track colour means to you, such as “Warm up” for pink.").font(k.ty.small).color(k.c.text_muted).w_full().wrap()).children(rows)
 }

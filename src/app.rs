@@ -118,11 +118,8 @@ pub struct App {
     pub shown_columns: std::cell::RefCell<Vec<String>>,
     /// A question on screen before something is deleted.
     pub confirm: Option<crate::edits::Confirm>,
-    /// The USB settings dialog, and its settings on their way from the stick.
-    pub usb_settings: Option<crate::usb_settings::UsbSettings>,
-    pub usb_settings_rx: Option<crate::usb_settings::Opening>,
-    /// Stands in for the dialog's own once it has closed.
-    pub usb_column_spare: rune_kit::SelectState,
+    /// The stick shown in the right-hand panel, and its settings.
+    pub usb: crate::usb_settings::UsbPanel,
     /// A playlist being made, and the id its job hands back.
     pub(crate) created: Option<(crate::jobs::JobId, crate::edits::Slot<String>)>,
     /// A playlist just made, to open and name once the library is read again.
@@ -218,9 +215,7 @@ impl App {
             bpm_to: TextEdit::new(""),
             shown_columns: Default::default(),
             confirm: None,
-            usb_settings: None,
-            usb_settings_rx: None,
-            usb_column_spare: rune_kit::SelectState::default(),
+            usb: crate::usb_settings::UsbPanel::default(),
             created: None,
             rename_next: None,
             shown: (0, 0, 0, 0),
@@ -395,9 +390,10 @@ impl App {
         {
             self.sticks = sticks;
             self.sticks_rx = None;
+            self.usb_sticks_changed();
             changed = true;
         }
-        changed |= self.poll_usb_settings();
+        changed |= self.poll_usb();
         let (finished, moved) = self.jobs.drain(clock);
         changed |= moved;
         if let Some((job, id, at)) = self.fetch.clone()
@@ -423,6 +419,7 @@ impl App {
             }
         }
         self.take_created(&finished);
+        self.usb_saved(&finished);
         if finished.iter().any(|(_, kind)| matches!(kind, JobKind::Export | JobKind::Eject | JobKind::UsbSettings)) {
             self.refresh_sticks();
         }
@@ -541,6 +538,7 @@ impl App {
     }
 
     pub fn browse_to(&mut self, b: Browse, tx: &mut Tx) {
+        self.usb.shown = None;
         if self.browse == b {
             return;
         }

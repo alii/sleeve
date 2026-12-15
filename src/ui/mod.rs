@@ -125,7 +125,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     // which makes room.
     let caption = chrome.as_ref().map(|ch| ch.caption);
     let clear_caption = caption.filter(|_| !s.inspector.is_open()).map(|(w, _)| el().key("caption-clear").w((w - frame).max(0.0)).a11y_hidden());
-    let mut inspector = inspector::build(s, cx.layout_size("insp-wave-strip"), k);
+    let mut inspector = if let Some(mount) = &s.usb.shown { usb_settings::panel(s, mount, k, &mut layer) } else { inspector::build(s, cx.layout_size("insp-wave-strip"), k) };
     if let Some((_, h)) = caption {
         inspector = col().key("inspector-below-caption").w_full().h_full().pt(h).child(inspector);
     }
@@ -156,7 +156,6 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     }
     menus::build(s, cx.window_layout("nav-new"), k, &mut layer);
     confirm(s, k, &mut layer);
-    usb_settings::dialog(s, k, &mut layer);
     filters::popover(s, k, &mut layer);
     // The update card lives at the foot of the sidebar. With the sidebar closed it floats in
     // the window's bottom left corner instead, above the status bar, so it's never hidden.

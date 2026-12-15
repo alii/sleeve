@@ -472,6 +472,7 @@ impl App {
         }
         self.table.clear_selection();
         self.table.reveal(id, tx);
+        self.usb.shown = None;
         self.sync_artwork();
     }
 

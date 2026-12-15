@@ -120,35 +120,27 @@ pub fn track_menu(s: &mut App) {
     s.menu = Some(crate::ui::menus::OpenMenu { what: crate::ui::menus::Context::Tracks(s.selected_ids()), at: (480.0, 260.0), sub: false });
 }
 
-/// The USB settings dialog, on `tab`, for a made-up stick.
-fn usb_settings_on(s: &mut App, tab: crate::usb_settings::Tab) {
+/// A made-up stick clicked in the sidebar, its settings in the right-hand panel.
+pub fn usb(s: &mut App) {
     selected(s);
-    let dir = std::env::temp_dir().join(format!("sleeve-scene-{}", std::process::id())).join("KINGSTON");
+    let root = std::env::temp_dir().join(format!("sleeve-scene-{}", std::process::id()));
+    let dir = root.join("KINGSTON");
     let _ = std::fs::create_dir_all(&dir);
-    if rbl_export::create_library(&dir, None, &[], None).is_ok()
-        && let Ok(mut u) = crate::usb_settings::UsbSettings::open(&dir)
-    {
-        u.name = rune::TextEdit::new("KINGSTON");
-        u.tab = tab;
-        s.usb_settings = Some(u);
+    if rbl_export::create_library(&dir, None, &[], None).is_ok() {
+        s.usb.settings = crate::usb_settings::UsbSettings::open(&dir).ok();
     }
-    let _ = std::fs::remove_dir_all(dir.parent().unwrap_or(&dir));
+    let _ = std::fs::remove_dir_all(&root);
+    s.sticks = vec![crate::export::Stick { name: "KINGSTON".into(), mount: dir.clone(), free_bytes: 20_000_000_000, total_bytes: 32_000_000_000, file_system: "FAT32".into(), export: None }];
+    s.usb.shown = Some(dir);
 }
 
-pub fn usb_display(s: &mut App) {
-    usb_settings_on(s, crate::usb_settings::Tab::Display);
-}
-
-pub fn usb_browse(s: &mut App) {
-    usb_settings_on(s, crate::usb_settings::Tab::Browse);
-}
-
-pub fn usb_sort(s: &mut App) {
-    usb_settings_on(s, crate::usb_settings::Tab::Sort);
-}
-
-pub fn usb_colours(s: &mut App) {
-    usb_settings_on(s, crate::usb_settings::Tab::Colours);
+/// The same, with a change to save and a menu's entries showing.
+pub fn usb_changed(s: &mut App) {
+    usb(s);
+    if let Some(u) = &mut s.usb.settings {
+        u.set_background(8);
+    }
+    s.usb.open = vec![crate::usb_settings::Section::Sort, crate::usb_settings::Section::Colours];
 }
 
 /// A search that matches nothing.

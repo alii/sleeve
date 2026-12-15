@@ -14,7 +14,7 @@ pub fn build(s: &App, k: &Kit) -> El {
         .icon(&icons::COLLECTION)
         .detail(thousands(total))
         .height(30.0)
-        .selected(s.browse == Browse::Collection || s.drop_over == Some(DropTarget::Collection))
+        .selected((s.usb.shown.is_none() && s.browse == Browse::Collection) || s.drop_over == Some(DropTarget::Collection))
         .on_select(|s: &mut App, tx| s.browse_to(Browse::Collection, tx))
         .build(k)
         .key("nav-collection")
@@ -34,7 +34,7 @@ pub fn build(s: &App, k: &Kit) -> El {
             .icon(icon)
             .depth(n.depth)
             .height(28.0)
-            .selected(s.browse == Browse::Playlist(id) || s.drop_over == Some(DropTarget::Playlist(id)))
+            .selected((s.usb.shown.is_none() && s.browse == Browse::Playlist(id)) || s.drop_over == Some(DropTarget::Playlist(id)))
             .on_select(move |s: &mut App, tx| s.browse_to(Browse::Playlist(id), tx));
         if s.renaming == Some(id) {
             row = row.renaming(&s.rename, |s: &mut App| &mut s.rename, |s: &mut App, _| s.commit_rename(), |s: &mut App, _| s.cancel_rename());
@@ -91,7 +91,12 @@ pub fn build(s: &App, k: &Kit) -> El {
 
     let sticks = s.sticks.iter().map(|d| {
         let busy = s.exporting_to(&d.mount);
-        let mut row = SidebarRow::new(d.name.clone()).icon(&icons::USB).height(28.0);
+        let show = d.mount.clone();
+        let mut row = SidebarRow::new(d.name.clone())
+            .icon(&icons::USB)
+            .height(28.0)
+            .selected(s.usb.shown.as_ref() == Some(&d.mount))
+            .on_select(move |s: &mut App, _| s.show_usb(show.clone()));
         let mount = d.mount.clone();
         let eject = rune_kit::IconButton::new(&icons::EJECT)
             .variant(rune_kit::IconButtonVariant::GhostMuted)
@@ -125,7 +130,7 @@ pub fn build(s: &App, k: &Kit) -> El {
     sb.build(k)
 }
 
-fn bytes(b: u64) -> String {
+pub fn bytes(b: u64) -> String {
     const GB: f64 = 1_000_000_000.0;
     let g = b as f64 / GB;
     if g >= 10.0 { format!("{g:.0} GB") } else if g >= 1.0 { format!("{g:.1} GB") } else { format!("{:.0} MB", b as f64 / 1_000_000.0) }
