@@ -366,6 +366,54 @@ pub(crate) fn save_grid(store: &Store, track_id: &str, analysis_path: &str, beat
     }
 }
 
+/// Gives a track the analysis a USB stick has for it: the beat grid and waveforms in the files
+/// beside `dat`, with its tempo and key. The copies name the track's own file, and their cue
+/// lists are emptied, as the library keeps cues in its database.
+pub(crate) fn adopt(store: &Store, track_id: &str, audio: &Path, dat: &Path, bpm_x100: u32, key: &str) -> Result<(), SaveError> {
+    let read = |p: &Path| rbl_anlz::Anlz::read(p);
+    let main = read(dat).map_err(|e| SaveError::Refused(format!("couldn't read its analysis ({e})")))?;
+    if main.beat_grid().is_none_or(|b| b.is_empty()) {
+        return Err(SaveError::Refused("it has no beats".into()));
+    }
+    let relative = store.write(|w| w.analysis_data_path_for(track_id))?;
+    let to = rbl_anlz::resolve(&store.location.share_root, &relative);
+    let name = rbl_anlz::share_tree_ppth(&audio.display().to_string());
+    let (mut paths, mut bytes) = (vec![to.clone()], vec![without_cues(main).with_path(&name)]);
+    for part in ["EXT", "2EX"] {
+        if let Ok(a) = read(&rbl_anlz::sibling(dat, part)) {
+            paths.push(rbl_anlz::sibling(&to, part));
+            bytes.push(without_cues(a).with_path(&name));
+        }
+    }
+    let swap = FileSwap::write(&paths, bytes).map_err(SaveError::Files)?;
+    let written = store.write(|w| {
+        w.ensure_detected_key(key)?;
+        w.set_analysis(track_id, &rbl_db::write::AnalysisWrite { bpm_x100, key: Some(key), analysis_path: &relative, length_sec: None })
+    });
+    match written {
+        Ok(_) => {
+            swap.commit();
+            Ok(())
+        }
+        Err(e) => {
+            swap.undo();
+            Err(e.into())
+        }
+    }
+}
+
+/// The same analysis with its cue lists empty.
+fn without_cues(mut a: rbl_anlz::Anlz) -> rbl_anlz::Anlz {
+    for s in a.sections.iter_mut().filter(|s| s.is_cue_list()) {
+        s.payload.clear();
+        // After the list's type comes how many cues it holds.
+        if let Some(count) = s.header.get_mut(4..8) {
+            count.fill(0);
+        }
+    }
+    a
+}
+
 /// New files moved into place with the old ones kept aside until the library row is written.
 struct FileSwap {
     moved: Vec<(std::path::PathBuf, Option<std::path::PathBuf>)>,

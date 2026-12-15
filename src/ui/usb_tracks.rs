@@ -8,8 +8,9 @@ use rune_kit::{Cell, Kit, Table, TableColumn, TableStyle};
 use crate::app::App;
 use crate::library;
 use crate::ui::inspector::{ART, field, stat, stat_ink};
-use crate::ui::tracks::{INSET, camelot, key_mark, note_name, num, stars, track_color};
+use crate::ui::tracks::{INSET, camelot, key_mark, note_name, num, row_of_path, stars, track_color};
 use crate::ui::{centred, icons};
+use crate::usb_copy::Wanted;
 use crate::usb_library::{Contents, List, UsbLibrary};
 
 /// The columns, with the room each needs and its priority, as in the library's list. The place
@@ -81,6 +82,25 @@ pub fn build(s: &App, u: &UsbLibrary, width: f32, k: &Kit) -> El {
         .child(table)
         // The deck's keys work from here too, as they do from the library's list.
         .on_key(|s: &mut App, ev: &rune::KeyEvent, tx: &mut Tx| crate::ui::on_key(s, ev, tx))
+        .on_secondary_press(|_: &mut App, press, tx: &mut Tx| {
+            // As in the library's list, a row that isn't selected is selected first.
+            tx.element_at(press.x, press.y, move |s: &mut App, picked, _| {
+                let Some(id) = picked.as_ref().and_then(|p| row_of_path(p.path())) else { return };
+                let Some(u) = &mut s.usb_library else { return };
+                if !u.table.is_selected(&id) {
+                    u.table.select(id);
+                }
+                // A song can be in a playlist twice, and is only copied once.
+                let mut ids: Vec<u32> = Vec::new();
+                for r in u.selected() {
+                    if !ids.contains(&r.id) {
+                        ids.push(r.id);
+                    }
+                }
+                s.sync_usb_artwork();
+                crate::ui::menus::on_stick_menu(s, Wanted::Songs(ids), press);
+            });
+        })
 }
 
 fn cell(s: &App, i: usize, col: &str, k: &Kit) -> Cell {

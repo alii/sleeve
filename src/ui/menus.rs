@@ -14,6 +14,7 @@ use crate::app::App;
 use crate::edits::{Confirm, songs};
 use crate::export::Asked;
 use crate::library::{Browse, PlaylistKind};
+use crate::usb_copy::Wanted;
 
 /// Which menu is open.
 #[derive(Clone, Debug)]
@@ -24,6 +25,8 @@ pub enum Context {
     /// The "+" by the Playlists heading.
     New,
     Stick(PathBuf),
+    /// Songs, a playlist or a folder on the stick that's on screen.
+    OnStick(Wanted),
     HotCue(u8),
     MemoryCue(rbl_index::Row, rbl_index::Cue),
 }
@@ -58,6 +61,10 @@ pub fn stick_menu(s: &mut App, mount: PathBuf, at: PointerPress) {
     open(s, Context::Stick(mount), (at.x, at.y));
 }
 
+pub fn on_stick_menu(s: &mut App, what: Wanted, at: PointerPress) {
+    open(s, Context::OnStick(what), (at.x, at.y));
+}
+
 pub fn cue_menu(s: &mut App, slot: u8, at: PointerPress) {
     open(s, Context::HotCue(slot), (at.x, at.y));
 }
@@ -82,7 +89,7 @@ fn export_items(s: &App, mut menu: Menu, what: &str, asked: &Asked) -> Menu {
     }
     for stick in &s.sticks {
         let busy = s.exporting_to(&stick.mount);
-        let title = if busy { format!("Export {what} to {} (exporting…)", stick.name) } else { format!("Export {what} to {}", stick.name) };
+        let title = if busy { format!("Export {what} to {} (busy…)", stick.name) } else { format!("Export {what} to {}", stick.name) };
         let (asked, mount) = (asked.clone(), stick.mount.clone());
         menu = menu.item(act(title, move |s, _| s.export(asked.clone(), mount.clone())).disabled(busy));
     }
@@ -123,6 +130,7 @@ pub fn build(s: &App, new_at: Option<[f32; 4]>, k: &Kit, layer: &mut Vec<El>) {
             .item(act("New playlist", |s, _| s.new_playlist(None, false, Vec::new())))
             .item(act("New folder", |s, _| s.new_playlist(None, true, Vec::new()))),
         Context::Stick(mount) => stick(s, mount, menu),
+        Context::OnStick(what) => on_stick(s, what, menu),
         Context::HotCue(slot) => hot_cue(s, *slot, menu),
         Context::MemoryCue(row, cue) => memory_cue(*row, *cue, menu),
     };
@@ -193,13 +201,33 @@ fn stick(s: &App, mount: &std::path::Path, menu: Menu) -> Menu {
     // The top of the tree is enough: a folder brings everything inside it.
     let all: Vec<u64> = s.tree.iter().filter(|n| n.depth == 0).map(|n| n.id).collect();
     let none = all.is_empty();
-    let export_all = if busy { format!("Export all playlists to {} (exporting…)", stick.name) } else { format!("Export all playlists to {}", stick.name) };
-    let eject = if busy { format!("Eject {} (exporting…)", stick.name) } else { format!("Eject {}", stick.name) };
-    let (to, out, set) = (mount.to_owned(), mount.to_owned(), mount.to_owned());
+    let export_all = if busy { format!("Export all playlists to {} (busy…)", stick.name) } else { format!("Export all playlists to {}", stick.name) };
+    let eject = if busy { format!("Eject {} (busy…)", stick.name) } else { format!("Eject {}", stick.name) };
+    let (to, out, set, from) = (mount.to_owned(), mount.to_owned(), mount.to_owned(), mount.to_owned());
+    // What's on it is only known once it's been opened.
+    let open = s.usb_library.as_ref().is_some_and(|u| u.mount == mount && u.library().is_some());
     menu.item(act(export_all, move |s, _| s.export(Asked::playlists(all.clone()), to.clone())).disabled(busy || none))
+        .item(act("Copy everything to your library", move |s, _| {
+            s.open_usb(from.clone());
+            s.copy_from_usb(Wanted::Everything);
+        }).disabled(busy || !open))
         .item(act("USB settings…", move |s, _| s.show_usb(set.clone())))
         .separator()
         .item(act(eject, move |s, _| s.eject(out.clone())).disabled(busy))
+}
+
+/// What can be done with something on the stick that's on screen.
+fn on_stick(s: &App, what: &Wanted, menu: Menu) -> Menu {
+    let Some(u) = &s.usb_library else { return menu };
+    let label = match what {
+        Wanted::Songs(ids) => format!("Copy {} to your library", songs(ids.len())),
+        Wanted::Playlist(id) => format!("Copy “{}” to your library", u.library().and_then(|l| l.node(*id)).map_or("", |n| n.name.as_str())),
+        Wanted::Everything => "Copy everything to your library".to_owned(),
+    };
+    let busy = s.exporting_to(&u.mount);
+    let none = matches!(what, Wanted::Songs(ids) if ids.is_empty());
+    let what = what.clone();
+    menu.item(act(if busy { format!("{label} (busy…)") } else { label }, move |s, _| s.copy_from_usb(what.clone())).disabled(busy || none))
 }
 
 fn hot_cue(s: &App, slot: u8, menu: Menu) -> Menu {

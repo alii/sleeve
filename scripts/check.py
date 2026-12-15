@@ -57,6 +57,7 @@ SHOTS = [
     ("usb-songs", "usb-songs", "dark", "1280x800", None),
     ("usb-playlist", "usb-playlist", "light", "1280x800", None),
     ("usb-songs-smallest", "usb-songs", "dark", "820x520", None),
+    ("usb-menu", "usb-menu", "dark", "1280x800", None),
     ("usb-smallest", "usb-changed", "dark", "820x520", None),
     ("analyse-menu-narrow", "analyse-menu", "light", "900x600", None),
     ("empty", "empty", "light", "1280x800", None),
