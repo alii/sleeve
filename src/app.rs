@@ -303,15 +303,15 @@ impl App {
     }
 
     /// Exports these playlists to a drive, as a job of its own.
-    pub fn export(&mut self, playlists: Vec<u64>, mount: std::path::PathBuf) {
-        if playlists.is_empty() || self.exporting_to(&mount) {
+    pub fn export(&mut self, asked: crate::export::Asked, mount: std::path::PathBuf) {
+        if asked.is_empty() || self.exporting_to(&mount) {
             return;
         }
         let Some(l) = self.loaded() else { return };
         let (store, index) = (l.store.clone(), l.index.clone());
         let name = self.sticks.iter().find(|s| s.mount == mount).map_or_else(|| mount.display().to_string(), |s| s.name.clone());
         let target = mount.clone();
-        let id = self.jobs.spawn(JobKind::Export, format!("Exporting to {name}"), move |rep| crate::export::run(&store, index, playlists, target, rep));
+        let id = self.jobs.spawn(JobKind::Export, format!("Exporting to {name}"), move |rep| crate::export::run(&store, index, asked, target, rep));
         self.export_targets.insert(id, mount);
     }
 

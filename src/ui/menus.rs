@@ -12,6 +12,7 @@ use rune_kit::{Kit, Menu, MenuEntry, MenuItem};
 
 use crate::app::App;
 use crate::edits::{Confirm, songs};
+use crate::export::Asked;
 use crate::library::{Browse, PlaylistKind};
 
 /// Which menu is open.
@@ -75,15 +76,15 @@ fn act(label: impl Into<String>, f: impl Fn(&mut App, &mut Tx) + 'static) -> Men
 
 /// Items that export `what` to each plugged-in drive. A drive already being written to is
 /// shown but can't be picked, and says why.
-fn export_items(s: &App, mut menu: Menu, what: &str, playlists: &[u64]) -> Menu {
+fn export_items(s: &App, mut menu: Menu, what: &str, asked: &Asked) -> Menu {
     if s.sticks.is_empty() {
         return menu.item(MenuItem::new("No USB drive plugged in").disabled(true));
     }
     for stick in &s.sticks {
         let busy = s.exporting_to(&stick.mount);
         let title = if busy { format!("Export {what} to {} (exporting…)", stick.name) } else { format!("Export {what} to {}", stick.name) };
-        let (lists, mount) = (playlists.to_vec(), stick.mount.clone());
-        menu = menu.item(act(title, move |s, _| s.export(lists.clone(), mount.clone())).disabled(busy));
+        let (asked, mount) = (asked.clone(), stick.mount.clone());
+        menu = menu.item(act(title, move |s, _| s.export(asked.clone(), mount.clone())).disabled(busy));
     }
     menu
 }
@@ -157,8 +158,15 @@ fn tracks(s: &App, ids: &[String], sub: bool, menu: Menu) -> Menu {
     }
     let remove = ids.to_vec();
     menu = menu.item(act(format!("Remove {these} from library…"), move |s, _| s.confirm = Some(Confirm::RemoveTracks(remove.clone()))).danger(true).disabled(n == 0));
-    if let Some((id, name, _)) = &current {
-        menu = export_items(s, menu.separator(), &format!("“{name}”"), &[*id]);
+    menu = menu.separator();
+    let chosen: Vec<u64> = ids.iter().filter_map(|id| id.parse().ok()).collect();
+    if !chosen.is_empty() {
+        menu = export_items(s, menu, &these, &Asked::songs(chosen));
+    }
+    if let Some((id, name, _)) = &current
+        && !(s.sticks.is_empty() && n > 0)
+    {
+        menu = export_items(s, menu, &format!("“{name}”"), &Asked::playlists(vec![*id]));
     }
     menu
 }
@@ -176,7 +184,7 @@ fn playlist(s: &App, id: u64, mut menu: Menu) -> Menu {
         .item(act("Rename", move |s, _| s.start_rename(id)))
         .item(act(if folder { "Delete folder…" } else { "Delete playlist…" }, move |s, _| s.confirm = Some(Confirm::DeletePlaylist(id))).danger(true))
         .separator();
-    export_items(s, menu, &format!("“{}”", node.name), &[id])
+    export_items(s, menu, &format!("“{}”", node.name), &Asked::playlists(vec![id]))
 }
 
 fn stick(s: &App, mount: &std::path::Path, menu: Menu) -> Menu {
@@ -188,7 +196,7 @@ fn stick(s: &App, mount: &std::path::Path, menu: Menu) -> Menu {
     let export_all = if busy { format!("Export all playlists to {} (exporting…)", stick.name) } else { format!("Export all playlists to {}", stick.name) };
     let eject = if busy { format!("Eject {} (exporting…)", stick.name) } else { format!("Eject {}", stick.name) };
     let (to, out) = (mount.to_owned(), mount.to_owned());
-    menu.item(act(export_all, move |s, _| s.export(all.clone(), to.clone())).disabled(busy || none))
+    menu.item(act(export_all, move |s, _| s.export(Asked::playlists(all.clone()), to.clone())).disabled(busy || none))
         .separator()
         .item(act(eject, move |s, _| s.eject(out.clone())).disabled(busy))
 }

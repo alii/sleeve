@@ -113,6 +113,13 @@ pub fn analyse_menu(s: &mut App) {
     s.analyse_menu = true;
 }
 
+/// The right-click menu on a song, with a drive to export to.
+pub fn track_menu(s: &mut App) {
+    selected(s);
+    s.sticks = vec![crate::export::Stick { name: "KINGSTON".into(), mount: "/Volumes/KINGSTON".into(), free_bytes: 20_000_000_000, total_bytes: 32_000_000_000, file_system: "FAT32".into(), export: None }];
+    s.menu = Some(crate::ui::menus::OpenMenu { what: crate::ui::menus::Context::Tracks(s.selected_ids()), at: (480.0, 260.0), sub: false });
+}
+
 /// A search that matches nothing.
 pub fn empty(s: &mut App) {
     s.search = rune::TextEdit::new("zzzz nothing");
