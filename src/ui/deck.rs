@@ -10,7 +10,7 @@ use crate::library;
 use crate::ui::icons;
 
 const WAVE_H: f32 = 64.0;
-const PAD: (f32, f32) = (26.0, 22.0);
+const PAD: (f32, f32) = (34.0, 24.0);
 
 /// The key held to stretch the grid instead of sliding it.
 const STRETCH_KEY: &str = if cfg!(target_os = "macos") { "⌥" } else { "Alt" };
@@ -40,7 +40,7 @@ pub fn memory_mark() -> El {
 /// The waveforms' "screen": dark like a player's display in the dark theme, and light in the
 /// light one, where a black slab looks out of place.
 pub fn screen() -> Color {
-    if crate::waveform::light() { oklch(0.965, 0.004, 260.0) } else { oklch(0.17, 0.005, 260.0) }
+    if crate::waveform::light() { Color::WHITE } else { oklch(0.11, 0.0, 0.0) }
 }
 
 /// Lines and labels drawn on the screen: white on the dark one, near black on the light one.
@@ -145,24 +145,26 @@ pub fn build(s: &App, width: f32, k: &Kit) -> Option<El> {
     let memory = s.deck_memory_cues();
 
     let art = match s.deck_wave.as_ref().and_then(|w| w.art.as_ref()) {
-        Some(img) => el().size(44.0, 44.0).radius(6.0).fill(c.layer_02).pixels(img.pixels()),
-        None => el().size(44.0, 44.0).radius(6.0).fill(c.layer_02).center().child(rune::icon(&icons::COLLECTION, 18.0).color(c.icon_faint)),
+        Some(img) => el().size(48.0, 48.0).radius(2.0).fill(c.layer_02).pixels(img.pixels()),
+        None => el().size(48.0, 48.0).radius(2.0).fill(c.layer_02).center().child(rune::icon(&icons::COLLECTION, 18.0).color(c.icon_faint)),
     };
     let names = col()
         .min_w(0.0)
         .shrink()
         .gap(2.0)
-        .child(text(f.title.to_owned()).key("deck-title").font(k.ty.ui_medium).color(c.text_base).truncate())
+        .child(text(f.title.to_owned()).key("deck-title").font(k.ty.body_medium).color(c.text_base).truncate())
         .child(text(f.artist.to_owned()).key("deck-artist").font(k.ty.small).color(c.text_muted).truncate());
 
     // In the smallest window the pads narrow a little, so all eight fit after CUE.
+    // With the readouts on a row of their own, they and Quantise shrink so GRID still fits.
+    let (big, q_w) = if width < TWO_ROW_W { (20.0, 26.0) } else { (25.0, PAD.0) };
     let pad_w = ((width - 2.0 * crate::ui::tracks::INSET - 76.0) / 8.0).clamp(18.0, PAD.0);
     let pads = (0..8).fold(row().key("deck-pads").gap(4.0), |r, slot| r.child(pad(slot, cues[slot], total_ms, pad_w, k)));
     let has_grid = !s.deck_beats().is_empty();
     let q = row()
         .key("deck-quantize")
-        .size(PAD.0, PAD.1)
-        .radius(5.0)
+        .size(q_w, PAD.1)
+        .radius(2.0)
         .center()
         .role("switch")
         .focusable(true)
@@ -174,7 +176,7 @@ pub fn build(s: &App, width: f32, k: &Kit) -> Option<El> {
             (false, true) => "Quantise is off: cues go exactly where the playhead is",
         });
     let q = if s.quantize && has_grid {
-        q.fill(c.icon_accent).child(text("Q").font(k.ty.small_medium).color(oklch(0.2, 0.02, 0.0)))
+        q.fill(c.text_base).child(text("Q").font(k.ty.small_medium).color(c.bg_base))
     } else {
         q.border(1.0, c.border_base).child(text("Q").font(k.ty.small_medium).color(c.text_faint))
     };
@@ -184,7 +186,7 @@ pub fn build(s: &App, width: f32, k: &Kit) -> Option<El> {
         .key("deck-grid-edit")
         .h(PAD.1)
         .px(7.0)
-        .radius(5.0)
+        .radius(2.0)
         .center()
         .role("switch")
         .focusable(true)
@@ -196,7 +198,7 @@ pub fn build(s: &App, width: f32, k: &Kit) -> Option<El> {
             (true, true) => "Save and exit beat grid edit mode",
         });
     let g = if editing {
-        g.fill(c.icon_accent).child(text("SAVE").font(k.ty.small_medium).color(oklch(0.2, 0.02, 0.0)))
+        g.fill(c.text_base).child(text("SAVE").font(k.ty.small_medium).color(c.bg_base))
     } else {
         g.border(1.0, c.border_base).child(text("GRID").font(k.ty.small_medium).color(c.text_faint))
     };
@@ -206,19 +208,19 @@ pub fn build(s: &App, width: f32, k: &Kit) -> Option<El> {
         .key("deck-grid-pos")
         .w(68.0)
         .gap(1.0)
-        .child(text(grid_at.map_or_else(|| "–".to_owned(), |g| format!("{}.{}", g.bar, g.beat))).font(k.ty.body_medium.features("'tnum' 1")).color(c.text_base))
-        .child(text(grid_at.map_or_else(|| "no grid".to_owned(), |g| format!("{:.2} BPM", g.bpm))).font(k.ty.small.features("'tnum' 1")).color(c.text_faint));
+        .child(text(grid_at.map_or_else(|| "–".to_owned(), |g| format!("{}.{}", g.bar, g.beat))).font(crate::ui::theme::digits(big)).color(c.text_base))
+        .child(text(grid_at.map_or_else(|| "no grid".to_owned(), |g| format!("{:.2} BPM", g.bpm))).font(crate::ui::theme::digits(11.0)).color(c.text_faint));
 
     // On a row of their own the readouts line up with the artwork's left edge.
-    let counter = if width < TWO_ROW_W { counter.items_start() } else { counter.w(64.0).items_end() };
+    let counter = if width < TWO_ROW_W { counter.items_start() } else { counter.w(84.0).items_end() };
 
     let elapsed = (pos * total_ms / 1000.0).max(0.0) as u32;
     let left = ((1.0 - pos) * total_ms / 1000.0).max(0.0) as u32;
     let clock = col()
         .items_end()
         .gap(1.0)
-        .child(text(library::duration(elapsed)).key("deck-elapsed").font(k.ty.body_medium.features("'tnum' 1")).color(c.text_base))
-        .child(text(format!("−{}", library::duration(left))).key("deck-left").font(k.ty.small.features("'tnum' 1")).color(c.text_faint));
+        .child(text(library::duration(elapsed)).key("deck-elapsed").font(crate::ui::theme::digits(big)).color(c.text_base))
+        .child(text(format!("−{}", library::duration(left))).key("deck-left").font(crate::ui::theme::digits(11.0)).color(c.text_faint));
 
     let clock = if s.player.fetching {
         row().gap(6.0).center_y().child(rune_kit::Spinner::new().size(12.0).build(k)).child(text(if width < TWO_ROW_W { "Downloading…" } else { "Downloading from iCloud…" }).key("deck-fetching").font(k.ty.small).color(c.text_muted))
@@ -275,7 +277,7 @@ pub fn build(s: &App, width: f32, k: &Kit) -> Option<El> {
         .key("deck-memory")
         .h(PAD.1)
         .px(6.0)
-        .radius(5.0)
+        .radius(2.0)
         .center()
         .role("button")
         .focusable(true)
@@ -323,7 +325,7 @@ pub fn build(s: &App, width: f32, k: &Kit) -> Option<El> {
             .w_full()
             .px(crate::ui::tracks::INSET)
             .py(12.0)
-            .gap(10.0)
+            .gap(8.0)
             .border_sides([0.0, 0.0, 1.0, 0.0], c.border_muted)
             .transition(Transition::offset(0.0, -8.0))
             // A clicked button (mute, a pad, CUE) keeps focus, and Rune would take Space as a
@@ -355,7 +357,7 @@ fn grid_button(key: &'static str, label: &'static str, help: &'static str, k: &K
         .key(key)
         .h(PAD.1)
         .px(7.0)
-        .radius(5.0)
+        .radius(2.0)
         .center()
         .role("button")
         .focusable(true)
@@ -469,7 +471,7 @@ fn volume(s: &App, width: f32, k: &Kit) -> El {
         .help(format!("Volume {percent}%"))
         .child(el().absolute(0.0, 7.0).size(VOLUME_W, 2.0).radius(1.0).fill(c.border_base).inert())
         .child(el().absolute(0.0, 7.0).size(x, 2.0).radius(1.0).fill(c.text_muted).inert())
-        .child(el().absolute(x - 5.0, 3.0).size(10.0, 10.0).radius(5.0).fill(c.text_base).inert())
+        .child(el().absolute(x - 5.0, 3.0).size(6.0, 12.0).offset(2.0, -1.0).radius(1.0).fill(c.text_base).inert())
         .on_drag(|s: &mut App, d: &mut Drag, _tx: &mut Tx| {
             if d.w > 0.0 {
                 s.player.set_volume(d.x / d.w);
@@ -483,16 +485,17 @@ fn pad(slot: usize, cue: Option<rbl_index::Cue>, total_ms: f64, w: f32, k: &Kit)
     let letter = char::from(b'A' + slot as u8).to_string();
     let ink = cue_colour(slot);
     let slot8 = slot as u8;
-    let base = row().key(format!("deck-pad-{letter}")).size(w, PAD.1).radius(5.0).center().cursor(rune::Cursor::Pointer).focusable(true).role("button");
+    let base = row().key(format!("deck-pad-{letter}")).size(w, PAD.1).radius(2.0).center().cursor(rune::Cursor::Pointer).focusable(true).role("button");
     let at = |ms: u32| library::duration(ms / 1000);
     let pad = match cue {
         Some(cue) => base
-            .fill(ink)
+            .fill(c.layer_03)
+            .border_sides([2.0, 0.0, 0.0, 0.0], ink)
             .label(format!("Hot cue {letter} at {}", at(cue.position_ms)))
             .help(format!("Jump to hot cue {letter} · {} · press {} · Shift-click to delete", at(cue.position_ms), slot + 1))
-            .child(text(letter).font(k.ty.small_medium).color(oklch(0.2, 0.02, 0.0))),
+            .child(text(letter).font(k.ty.small_medium).color(c.text_base)),
         None => base
-            .border(1.0, c.border_base)
+            .border(1.0, c.border_muted)
             .label(format!("Set hot cue {letter}"))
             .help(format!("Set hot cue {letter} at the playhead · press {}", slot + 1))
             .child(text(letter).font(k.ty.small_medium).color(c.text_faint)),
@@ -526,7 +529,7 @@ fn wave(s: &App, cues: &[Option<rbl_index::Cue>; 8], memory: &[rbl_index::Cue], 
             let x = (f64::from(cue.position_ms) / total_ms).clamp(0.0, 1.0) as f32;
             let ink = cue_colour(slot);
             let letter = char::from(b'A' + slot as u8).to_string();
-            let flag = row().size(12.0, 12.0).radius(3.0).fill(ink).center().child(text(letter).font(rune::TextStyle { size: 9.0, ..k.ty.small_medium }).color(oklch(0.2, 0.02, 0.0)));
+            let flag = row().size(12.0, 12.0).radius(2.0).fill(ink).center().child(text(letter).font(rune::TextStyle { size: 9.0, ..k.ty.small_medium }).color(oklch(0.2, 0.02, 0.0)));
             strip = strip.child(
                 el().key(format!("deck-cue-{slot}"))
                     .absolute(0.0, 0.0)
@@ -589,7 +592,7 @@ fn grid(beats: &[rbl_anlz::Beat], total_ms: f64) -> El {
     rune::canvas(shape.view_box(W, H))
 }
 
-const ZOOM_H: f32 = 96.0;
+const ZOOM_H: f32 = 124.0;
 
 /// The zoomed waveform: a few seconds either side of the playhead, which stays in the middle
 /// while the track moves under it. Every beat has a line, every bar its number, so a cue can
@@ -660,7 +663,7 @@ fn zoomed(s: &App, cues: &[Option<rbl_index::Cue>; 8], memory: &[rbl_index::Cue]
         let letter = char::from(b'A' + slot as u8).to_string();
         world = world
             .child(el().key(format!("deck-zoom-cue-{slot}")).absolute(x - 1.0, 0.0).w(2.0).h_full().fill(ink))
-            .child(row().key(format!("deck-zoom-flag-{slot}")).absolute(x + 1.0, ZOOM_H - 18.0).size(14.0, 14.0).radius(3.0).fill(ink).center().child(text(letter).font(rune::TextStyle { size: 10.0, ..k.ty.small_medium }).color(oklch(0.2, 0.02, 0.0))));
+            .child(row().key(format!("deck-zoom-flag-{slot}")).absolute(x + 1.0, ZOOM_H - 18.0).size(14.0, 14.0).radius(2.0).fill(ink).center().child(text(letter).font(rune::TextStyle { size: 10.0, ..k.ty.small_medium }).color(oklch(0.2, 0.02, 0.0))));
     }
     // Memory cues: a red line and a triangle at the top, as in rekordbox.
     for (i, cue) in memory.iter().enumerate() {
@@ -691,7 +694,7 @@ fn zoomed(s: &App, cues: &[Option<rbl_index::Cue>; 8], memory: &[rbl_index::Cue]
             .gap(6.0)
             .px(6.0)
             .py(2.0)
-            .radius(6.0)
+            .radius(2.0)
             .center_y()
             .fill(screen())
             .child(
@@ -709,7 +712,7 @@ fn zoomed(s: &App, cues: &[Option<rbl_index::Cue>; 8], memory: &[rbl_index::Cue]
                     .key("deck-zoom-revert")
                     .h(18.0)
                     .px(6.0)
-                    .radius(4.0)
+                    .radius(2.0)
                     .center()
                     .fill(screen_ink().alpha(0.08))
                     .hover(screen_ink().alpha(0.16))
@@ -732,7 +735,7 @@ fn zoomed(s: &App, cues: &[Option<rbl_index::Cue>; 8], memory: &[rbl_index::Cue]
         row()
             .key(key)
             .size(22.0, 18.0)
-            .radius(4.0)
+            .radius(2.0)
             .center()
             .fill(screen_ink().alpha(0.08))
             .hover(screen_ink().alpha(0.16))
@@ -750,7 +753,7 @@ fn zoomed(s: &App, cues: &[Option<rbl_index::Cue>; 8], memory: &[rbl_index::Cue]
             .gap(4.0)
             .px(2.0)
             .py(2.0)
-            .radius(6.0)
+            .radius(2.0)
             // Solid, so bar numbers scrolling past don't show through.
             .fill(screen())
             .child(zoom_btn("−", 1, "deck-zoom-out", "Zoom out · - (Shift = resets)"))
@@ -789,7 +792,7 @@ fn open_change(world: El, g: &crate::grid_edit::GridEdit, x_of: &dyn Fn(f32) -> 
         return world.child(line("deck-ramp-start", x(g.ramp.as_ref().map_or(0.0, |r| r.start_ms))));
     };
     let (x0, x1) = (x(f64::from(g.beats[change.start].time_ms)), x(f64::from(g.beats[change.end].time_ms)));
-    let grip = el().key("deck-ramp-grip").absolute(x1 - 4.0, ZOOM_H / 2.0 - 14.0).size(8.0, 28.0).radius(4.0).border(1.5, ink).fill(screen());
+    let grip = el().key("deck-ramp-grip").absolute(x1 - 4.0, ZOOM_H / 2.0 - 14.0).size(8.0, 28.0).radius(2.0).border(1.5, ink).fill(screen());
     world.child(line("deck-ramp-start", x0)).child(line("deck-ramp-end", x1)).child(grip)
 }
 
@@ -826,7 +829,7 @@ fn tempo_changes(mut world: El, beats: &[rbl_anlz::Beat], runs: &[crate::grid_ma
             .key(format!("{key}-label"))
             .absolute(x0 + 5.0, 16.0)
             .px(3.0)
-            .radius(3.0)
+            .radius(2.0)
             .fill(screen().alpha(0.75))
             .child(text(format!("{from:.2} → {to:.2}")).font(style).color(ink));
         world = world.child(label);

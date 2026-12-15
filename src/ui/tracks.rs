@@ -15,21 +15,22 @@ use crate::metadata::Field;
 
 /// Columns in the order they're shown, with the room each needs and its priority. When the
 /// list is narrow, the lowest priorities (highest numbers) go first.
+/// The titles are capitals on screen, with a label so VoiceOver reads them as words.
 /// A filtered column's title gets a dot, so it's clear the list is narrowed by it.
 fn columns(s: &App) -> Vec<(TableColumn, f32, u8)> {
     let t = |id: &str, title: &str| if s.filters.is_on(id) { format!("{title} ●") } else { title.to_owned() };
     // The narrow columns get room for the dot, so the title doesn't truncate to "BP...".
     let dot = |id: &str| if s.filters.is_on(id) { 14.0 } else { 0.0 };
     vec![
-        (TableColumn::new("title", "Title").flex(2.4).min(150.0).sortable(), 150.0, 0),
-        (TableColumn::new("artist", t("artist", "Artist")).flex(1.5).min(90.0).sortable(), 90.0, 1),
-        (TableColumn::new("album", t("album", "Album")).flex(1.2).min(80.0).sortable(), 80.0, 3),
-        (TableColumn::new("genre", t("genre", "Genre")).flex(0.9).min(64.0).max(220.0).sortable(), 64.0, 5),
+        (TableColumn::new("title", "TITLE").label("Title").flex(2.4).min(150.0).sortable(), 150.0, 0),
+        (TableColumn::new("artist", t("artist", "ARTIST")).label("Artist").flex(1.5).min(90.0).sortable(), 90.0, 1),
+        (TableColumn::new("album", t("album", "ALBUM")).label("Album").flex(1.2).min(80.0).sortable(), 80.0, 3),
+        (TableColumn::new("genre", t("genre", "GENRE")).label("Genre").flex(0.9).min(64.0).max(220.0).sortable(), 64.0, 5),
         (TableColumn::new("bpm", t("bpm", "BPM")).width(64.0 + dot("bpm")).min(56.0).max(90.0).align(Align::End).sortable(), 64.0, 2),
-        (TableColumn::new("key", t("key", "Key")).width(92.0 + dot("key")).min(48.0).max(130.0).align(Align::Center).sortable(), 92.0, 2),
-        (TableColumn::new("time", "Time").width(58.0).min(52.0).max(90.0).align(Align::End).sortable(), 58.0, 3),
-        (TableColumn::new("rating", t("rating", "Rating")).width(78.0 + dot("rating")).resizable(false).sortable(), 78.0, 4),
-        (TableColumn::new("added", "Added").width(104.0).min(96.0).max(140.0).sortable(), 104.0, 6),
+        (TableColumn::new("key", t("key", "KEY")).label("Key").width(92.0 + dot("key")).min(48.0).max(130.0).align(Align::Center).sortable(), 92.0, 2),
+        (TableColumn::new("time", "TIME").label("Time").width(58.0).min(52.0).max(90.0).align(Align::End).sortable(), 58.0, 3),
+        (TableColumn::new("rating", t("rating", "RATING")).label("Rating").width(78.0 + dot("rating")).resizable(false).sortable(), 78.0, 4),
+        (TableColumn::new("added", "ADDED").label("Added").width(104.0).min(96.0).max(140.0).sortable(), 104.0, 6),
     ]
 }
 
@@ -46,7 +47,7 @@ pub fn build(s: &App, width: f32, k: &Kit) -> El {
     *s.shown_columns.borrow_mut() = cols.iter().map(|c| c.0.id().to_owned()).collect();
     let base = Table::new(|s: &App| &s.table, |s: &mut App| &mut s.table, |s: &App| s.rows.len(), |s: &App, i| Cow::Owned(s.track_id(i)))
         .name("Tracks")
-        .style(TableStyle { cell_pad: INSET, ..TableStyle::from_kit(k) });
+        .style(TableStyle { cell_pad: INSET, row_height: 25.0, header_height: 26.0, header_font: crate::ui::theme::caps(), selected: k.c.text_base.alpha(0.16),  ..TableStyle::from_kit(k) });
     let table = cols
         .into_iter()
         .fold(base, |t, c| t.column(c.0))
@@ -123,17 +124,17 @@ fn cell(s: &App, i: usize, col: &str, k: &Kit) -> Cell {
         return Cell::el(editable_cell(s, row_ix, field, &f, k));
     }
     match col {
-        "bpm" => Cell::el(num(library::bpm(f.bpm_x100), k.c.text_base, k)),
+        "bpm" => Cell::el(num(library::bpm(f.bpm_x100), k.c.text_base)),
         "key" => match camelot(f.key, k.dark) {
             Some((label, ink)) => {
                 let name = note_name(&label).unwrap_or_default();
-                Cell::el(key_pill(label, name, ink, k))
+                Cell::el(key_mark(label, name, ink, k))
             }
             None => Cell::text(f.key).muted(),
         },
-        "time" => Cell::el(num(library::duration(f.length_sec), k.c.text_muted, k)),
+        "time" => Cell::el(num(library::duration(f.length_sec), k.c.text_muted)),
         "rating" => Cell::el(stars(f.rating, k)),
-        "added" => Cell::el(num(f.date_added.to_owned(), k.c.text_muted, k)),
+        "added" => Cell::el(num(f.date_added.to_owned(), k.c.text_muted)),
         _ => Cell::text(""),
     }
 }
@@ -173,10 +174,9 @@ fn editable_cell(s: &App, row_ix: rbl_index::Row, field: Field, f: &library::Tra
     })
 }
 
-/// Numbers in the UI face with tabular figures, so columns of them line up without the weight
-/// of a monospaced face.
-fn num(s: String, ink: Color, k: &Kit) -> El {
-    text(s).font(k.ty.ui.features("'tnum' 1")).color(ink)
+/// A number in the readout face, so columns of them line up.
+fn num(s: String, ink: Color) -> El {
+    text(s).font(crate::ui::theme::digits(12.0)).color(ink)
 }
 
 fn stars(n: u8, k: &Kit) -> El {
@@ -187,19 +187,17 @@ fn stars(n: u8, k: &Kit) -> El {
     })
 }
 
-/// A key in Camelot notation with its note name beside it, tinted with its place on the wheel so
-/// keys that mix well share a colour family.
-fn key_pill(label: String, name: String, ink: Color, k: &Kit) -> El {
+/// A key in Camelot notation with its note name beside it. The bar's colour is its place on the
+/// wheel, so keys that mix well share a colour family.
+fn key_mark(label: String, name: String, ink: Color, k: &Kit) -> El {
     let font = rune::TextStyle { size: 11.0, ..k.ty.mono };
     row()
-        .px(6.0)
-        .gap(5.0)
+        .gap(7.0)
         .h(18.0)
         .center()
-        .radius(4.0)
-        .fill(ink.alpha(if k.dark { 0.16 } else { 0.14 }))
-        .child(text(label).font(font).color(ink))
-        .child(text(name).font(font).color(ink.alpha(0.7)))
+        .child(el().size(3.0, 12.0).fill(ink))
+        .child(row().w(26.0).child(text(label).font(font).color(k.c.text_base)))
+        .child(row().w(30.0).child(text(name).font(font).color(k.c.text_faint)))
 }
 
 /// A Camelot code ("8A", "8B") as a note name ("Am", "CMaj"). Flats everywhere except F#, the

@@ -119,7 +119,7 @@ fn values_body(s: &App, column: &str, k: &Kit) -> El {
                 .px(4.0)
                 .py(2.0)
                 .gap(8.0)
-                .radius(4.0)
+                .radius(2.0)
                 .center_y()
                 .cursor(rune::Cursor::Pointer)
                 .hover(c.hover)

@@ -54,7 +54,7 @@ fn main() {
         scenes: &[("selected", scenes::selected), ("busy", scenes::busy), ("playing", scenes::playing), ("failed", scenes::failed), ("glyphs", scenes::glyphs), ("activity", scenes::activity), ("collapsed", scenes::collapsed), ("log", scenes::log), ("renaming", scenes::renaming), ("confirm", scenes::confirm), ("analyse-menu", scenes::analyse_menu), ("track-menu", scenes::track_menu), ("usb", scenes::usb), ("usb-changed", scenes::usb_changed), ("empty", scenes::empty), ("update-downloading", scenes::update_downloading), ("update-preparing", scenes::update_preparing), ("update-ready", scenes::update_ready), ("update-failed", scenes::update_failed), ("update-manual", scenes::update_manual), ("update-current", scenes::update_current), ("update-collapsed", scenes::update_collapsed), ("update-check-failed", scenes::update_check_failed), ("windows-titlebar", scenes::windows_titlebar), ("windows-menu", scenes::windows_menu), ("windows-collapsed", scenes::windows_collapsed), ("windows-no-inspector", scenes::windows_no_inspector), ("tempo-change", scenes::tempo_change), ("tempo-new", scenes::tempo_new), ("tempo-edit", scenes::tempo_edit)],
         ..AppSpec::new("Sleeve", (1280.0, 800.0), App::new, ui::view)
     };
-    let chrome = Chrome { full_size_content: true, traffic_lights: Some((26.0, 25.0)), drag_regions: true };
+    let chrome = Chrome { full_size_content: true, traffic_lights: Some((18.0, 17.0)), drag_regions: true };
     // In the Sleeve menu on a Mac. On Windows it's in the menu in Sleeve's own title bar.
     let check = rune::MenuItem::new("Check for Updates…", |s: &mut App, _| s.update.check_now()).id("check-updates");
     let app = rune::App::new(spec).chrome(chrome).menu_item(check).on_focus(|s: &mut App, focused, _| {

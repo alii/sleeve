@@ -7,6 +7,7 @@ pub mod inspector;
 pub mod menus;
 pub mod sidebar;
 pub mod statusbar;
+pub mod theme;
 pub mod titlebar;
 pub mod tracks;
 pub mod update;
@@ -20,7 +21,7 @@ use crate::app::{App, DropTarget, LibState};
 use crate::library::Browse;
 
 pub fn kit(dark: bool) -> &'static Kit {
-    rune_theme_opencode::kit(dark)
+    theme::kit(dark)
 }
 
 /// Below this panel width the toolbar's Analyse and Filter buttons show only their icons, so the
@@ -114,8 +115,8 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
             .build(k)
     }
     .key("analyse");
-    // The frame inset round the main pane. It also pushes the title bar row down.
-    let frame = 8.0;
+    // The panes meet edge to edge, with no frame round the main one.
+    let frame = 0.0;
     let chrome = titlebar::build(s, cx, k, frame, &mut layer);
     // The chevron sits flush against Analyse, so the two read as one split button.
     let analyse = row().center_y().child(analyse).child(analyse_more(s, k, &mut layer));
@@ -155,6 +156,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         // On Windows the Sleeve menu sits where the traffic lights do on a Mac, so the row clears it.
         .titlebar_inset(chrome.as_ref().map_or_else(|| cx.titlebar_inset(), |ch| ch.inset))
         .frame_inset(frame)
+        .flat_main(true)
         .toolbar_in_panel()
         .sidebar_padding(8.0, 8.0)
         .sidebar_toggle(SidebarToggle::new().size(ControlSize::Large).past_lights(16.0).edge(18.0).gap(4.0).in_header())
@@ -266,7 +268,7 @@ fn drop_veil(s: &App, k: &Kit) -> El {
         .items_center()
         .px(28.0)
         .py(22.0)
-        .radius(14.0)
+        .radius(k.radius.lg)
         .fill(c.layer_01)
         .border(1.0, c.border_base)
         .shadow(12.0, 32.0, rune::Color::BLACK.alpha(0.3))
@@ -282,7 +284,7 @@ fn drop_veil(s: &App, k: &Kit) -> El {
         .inert()
         .transition(rune::Transition::opacity())
         .fill(c.page.alpha(0.45))
-        .child(col().w_full().h_full().radius(16.0).fill(c.icon_accent.alpha(0.1)).border(2.0, c.icon_accent.alpha(0.7)).center().child(card))
+        .child(col().w_full().h_full().radius(k.radius.lg).fill(c.icon_accent.alpha(0.1)).border(2.0, c.icon_accent.alpha(0.7)).center().child(card))
 }
 
 fn title(s: &App) -> String {

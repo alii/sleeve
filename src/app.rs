@@ -298,6 +298,10 @@ impl App {
 
     /// Reads the plugged-in drives again on a worker. Each one is inspected once, not polled.
     pub fn refresh_sticks(&mut self) {
+        // A snapshot shows its scene's drives, not whatever is plugged in.
+        if rune::tooling::headless_run().is_some() {
+            return;
+        }
         let (tx, rx) = channel();
         let w = self.waker.clone();
         std::thread::spawn(move || {

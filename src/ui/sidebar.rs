@@ -13,7 +13,7 @@ pub fn build(s: &App, k: &Kit) -> El {
     let collection = SidebarRow::new("Collection")
         .icon(&icons::COLLECTION)
         .detail(thousands(total))
-        .height(30.0)
+        .height(27.0)
         .selected(s.browse == Browse::Collection || s.drop_over == Some(DropTarget::Collection))
         .on_select(|s: &mut App, tx| s.browse_to(Browse::Collection, tx))
         .build(k)
@@ -33,7 +33,7 @@ pub fn build(s: &App, k: &Kit) -> El {
         let mut row = SidebarRow::new(n.name.clone())
             .icon(icon)
             .depth(n.depth)
-            .height(28.0)
+            .height(25.0)
             .selected(s.browse == Browse::Playlist(id) || s.drop_over == Some(DropTarget::Playlist(id)))
             .on_select(move |s: &mut App, tx| s.browse_to(Browse::Playlist(id), tx));
         if s.renaming == Some(id) {

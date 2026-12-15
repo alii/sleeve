@@ -55,7 +55,7 @@ pub fn build(s: &App, wave_size: Option<[f32; 2]>, k: &Kit) -> El {
         .child(editable(Field::Title, "insp-title", k.ty.body_medium, c.text_base))
         .child(editable(Field::Artist, "insp-artist", k.ty.ui, c.text_muted));
 
-    let mut stats = row().gap(8.0).w_full();
+    let mut stats = row().gap(-1.0).w_full();
     stats = stats.child(stat("BPM", library::bpm(f.bpm_x100), k));
     stats = stats.child(match tracks::camelot(f.key, k.dark) {
         Some((label, ink)) => {
@@ -63,7 +63,7 @@ pub fn build(s: &App, wave_size: Option<[f32; 2]>, k: &Kit) -> El {
                 Some(name) => format!("{label} · {name}"),
                 None => label,
             };
-            stat_ink("Key", shown, ink, k)
+            stat_ink("Key", shown.split(" · ").next().unwrap_or_default().to_owned(), ink, k)
         }
         None => stat("Key", f.key.to_owned(), k),
     });
@@ -168,7 +168,7 @@ fn wave(s: &App, unanalysed: bool, size: Option<[f32; 2]>, k: &Kit) -> El {
         .help(if downloading { "Downloading from iCloud. It plays when it's down." } else if playing { "Pause · Space" } else { "Play · Space" })
         .focusable(true)
         .size(28.0, 28.0)
-        .radius(6.0)
+        .radius(2.0)
         .center()
         .cursor(rune::Cursor::Pointer)
         .hover(crate::ui::deck::screen_ink().alpha(0.08))
@@ -192,7 +192,7 @@ fn cues(s: &App, r: rbl_index::Row, k: &Kit) -> El {
             let letter = char::from(b'A' + slot as u8);
             let flag = row()
                 .size(14.0, 14.0)
-                .radius(3.0)
+                .radius(2.0)
                 .fill(crate::ui::deck::cue_colour(slot))
                 .center()
                 .child(text(letter.to_string()).font(rune::TextStyle { size: 10.0, ..k.ty.small_medium }).color(dark));
@@ -233,7 +233,7 @@ fn cue_list(s: &App, r: rbl_index::Row, title: &str, key: &str, items: Vec<CueIt
         .w_full()
         .pb(4.0)
         .justify_between()
-        .child(text(title.to_owned()).font(k.ty.small_medium).color(c.text_base))
+        .child(crate::ui::theme::label(title, k))
         .child(text(format!("{}/{max}", items.len())).font(k.ty.small.features("'tnum' 1")).color(c.text_faint));
     let mut list = col().key(key.to_owned()).w_full().child(head);
     if items.is_empty() {
@@ -277,10 +277,9 @@ fn stat_ink(label: &str, value: String, ink: rune::Color, k: &Kit) -> El {
         .py(8.0)
         .px(10.0)
         .radius(k.radius.md)
-        .fill(k.c.layer_01)
         .border(1.0, k.c.border_muted)
-        .child(text(label.to_owned()).font(k.ty.small).color(k.c.text_faint))
-        .child(text(value).font(k.ty.body_medium.features("'tnum' 1")).color(ink))
+        .child(crate::ui::theme::label(label, k))
+        .child(text(value).font(crate::ui::theme::digits(17.0)).color(ink).truncate())
 }
 
 /// A detail you can double-click to edit. While it's being edited, its value is a text box.
@@ -299,7 +298,7 @@ fn edit_field(s: &App, label: &str, r: rbl_index::Row, id: &str, f: Field, k: &K
         .gap(12.0)
         .center_y()
         .border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_muted)
-        .child(text(label.to_owned()).font(k.ty.small).color(k.c.text_faint).w(64.0))
+        .child(crate::ui::theme::label(label, k).w(64.0))
         .child(edit_box(s, k.ty.small, k).key(format!("insp-edit-{label}")))
 }
 
@@ -327,7 +326,7 @@ pub fn edit_box(s: &App, font: rune::TextStyle, k: &Kit) -> El {
             }
             false
         });
-    row().grow(1.0).min_w(0.0).px(8.0).py(2.0).radius(4.0).fill(c.layer_02).border(1.0, c.border_base).center_y().child(input)
+    row().grow(1.0).min_w(0.0).px(8.0).py(2.0).radius(2.0).fill(c.layer_02).border(1.0, c.border_base).center_y().child(input)
 }
 
 /// What a detail shows for `value`: a dash when it's empty.
@@ -342,7 +341,7 @@ fn field(label: &str, value: &str, k: &Kit) -> El {
         .py(6.0)
         .gap(12.0)
         .border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_muted)
-        .child(text(label.to_owned()).font(k.ty.small).color(k.c.text_faint).w(64.0))
+        .child(crate::ui::theme::label(label, k).w(64.0))
         .child(text(value.to_owned()).font(k.ty.small).color(k.c.text_base).wrap().grow(1.0))
         .child(spacer().w(0.0))
 }

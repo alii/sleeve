@@ -130,7 +130,7 @@ fn display(u: &UsbSettings, k: &Kit) -> El {
         let ring = if i == picked { k.c.text_base } else { rune::Color::TRANSPARENT };
         el().key(format!("usb-background-{i}"))
             .size(20.0, 20.0)
-            .radius(10.0)
+            .radius(k.radius.sm)
             .border(1.5, ring)
             .center()
             .cursor(rune::Cursor::Pointer)
