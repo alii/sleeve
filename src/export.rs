@@ -74,9 +74,30 @@ static CACHE: LazyLock<Option<rbl_export::cache::PreparationCache>> = LazyLock::
 
 const CACHE_BUDGET: u64 = 8 * 1024 * 1024 * 1024;
 
-/// Exports these playlists (by database id; a folder brings everything under it) to the stick
-/// mounted at `stick`.
-pub fn run(store: &Arc<Store>, index: Arc<Index>, playlists: Vec<u64>, stick: PathBuf, rep: &mut Reporter) -> Outcome {
+/// What to export, by database id. A folder brings everything under it; songs go on the stick
+/// in no playlist.
+#[derive(Clone, Debug, Default)]
+pub struct Asked {
+    pub playlists: Vec<u64>,
+    pub songs: Vec<u64>,
+}
+
+impl Asked {
+    pub fn playlists(playlists: Vec<u64>) -> Asked {
+        Asked { playlists, ..Default::default() }
+    }
+
+    pub fn songs(songs: Vec<u64>) -> Asked {
+        Asked { songs, ..Default::default() }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.playlists.is_empty() && self.songs.is_empty()
+    }
+}
+
+/// Exports what was asked for to the stick mounted at `stick`.
+pub fn run(store: &Arc<Store>, index: Arc<Index>, asked: Asked, stick: PathBuf, rep: &mut Reporter) -> Outcome {
     let name = stick_name(&stick);
     if rep.is_cancelled() {
         return unchanged(&name);
@@ -116,7 +137,7 @@ pub fn run(store: &Arc<Store>, index: Arc<Index>, playlists: Vec<u64>, stick: Pa
             return Outcome::Failed(format!("Couldn't open the library: {e}"));
         }
     };
-    let selection = match Selection::build(&db, &index, &store.location.share_root, &stick, &playlists) {
+    let selection = match Selection::build(&db, &index, &store.location.share_root, &stick, &asked) {
         Ok(s) => s,
         Err(message) => return Outcome::Failed(message),
     };
@@ -316,7 +337,7 @@ fn failure(name: &str, stick: &Path, volume: &VolumeIdentity, e: &ExportError) -
         ExportError::Io(io) if io.kind() == std::io::ErrorKind::StorageFull => format!("{name} is full. Make some room on it and try again."),
         ExportError::Io(io) if io.kind() == std::io::ErrorKind::ReadOnlyFilesystem => format!("{name} is read-only, so nothing could be written to it."),
         ExportError::Conflict(_) => format!("Something else changed {name} during the export. Close other apps using it and try again."),
-        ExportError::Empty => "Those playlists have nothing in them to export.".to_owned(),
+        ExportError::Empty => "There was nothing in that to export.".to_owned(),
         _ => format!("Couldn't export to {name}: {e}"),
     }
 }
@@ -346,16 +367,16 @@ struct Selection {
 }
 
 impl Selection {
-    /// The playlists asked for, after the ones the stick already holds from this library,
-    /// plus any loose tracks an earlier export put there.
-    fn build(db: &rbl_db::Library, index: &Index, share: &Path, stick: &Path, asked: &[u64]) -> Result<Selection, String> {
+    /// The playlists and songs asked for, after the ones the stick already holds from this
+    /// library.
+    fn build(db: &rbl_db::Library, index: &Index, share: &Path, stick: &Path, asked: &Asked) -> Result<Selection, String> {
         let conn = db.connection();
         let read = |e: rbl_db::DbError| format!("Couldn't read the library: {e}");
         let db_id = export_info::db_id(conn).map_err(read)?;
         let held = Held::read(index, stick, db_id);
 
         let mut wanted = held.playlists;
-        for &id in asked {
+        for &id in &asked.playlists {
             if index.playlists().index_of(id).is_none() {
                 return Err("One of those playlists isn't in the library any more.".to_owned());
             }
@@ -367,7 +388,10 @@ impl Selection {
         let (named, chosen_folders) = leaves(index, &wanted);
         // `source_rows` takes the playlist lock itself, so nothing here holds it.
         let rows_of: Vec<Vec<u32>> = named.iter().map(|n| index.source_rows(&n.source)).collect();
-        let loose_rows: Vec<u32> = held.loose.iter().filter_map(|&id| index.row_of_id(id)).collect();
+        let mut loose_rows: Vec<u32> = held.loose.iter().filter_map(|&id| index.row_of_id(id)).collect();
+        for &id in &asked.songs {
+            loose_rows.push(index.row_of_id(id).ok_or("One of those songs isn't in the library any more.")?);
+        }
 
         let content_ids: Vec<String> = rows_of
             .iter()
@@ -663,13 +687,17 @@ mod tests {
     }
 
     fn export(store: &Arc<Store>, index: &Arc<Index>, playlists: Vec<u64>, stick: &Path, cancel_first: bool) -> Outcome {
+        export_asked(store, index, Asked::playlists(playlists), stick, cancel_first)
+    }
+
+    fn export_asked(store: &Arc<Store>, index: &Arc<Index>, asked: Asked, stick: &Path, cancel_first: bool) -> Outcome {
         let mut jobs = Jobs::default();
         let (store, index, stick) = (store.clone(), index.clone(), stick.to_owned());
         let id = jobs.spawn(JobKind::Export, "Exporting", move |rep| {
             if cancel_first {
                 rep.token().cancel();
             }
-            run(&store, index, playlists, stick, rep)
+            run(&store, index, asked, stick, rep)
         });
         let start = Instant::now();
         loop {
@@ -740,6 +768,50 @@ mod tests {
         assert!(!rbl_export::recovery_pending(&stick.0));
         let seen = rbl_devices::inspect(&stick.0).expect("the stick holds an export");
         assert_eq!(seen.tracks, 30);
+    }
+
+    #[test]
+    fn songs_export_without_a_playlist_and_stay_when_more_is_added() {
+        let library = TempDir::new("library");
+        let music = TempDir::new("music");
+        let stick = TempDir::new("stick");
+        let shape = fixture::Shape { tracks: 8, playlists: 1, tracks_per_playlist: 3, ..Default::default() };
+        let location = fixture::build(&library.0, shape).unwrap();
+        for i in 0..shape.tracks {
+            let path = music.0.join(format!("track-{i}.mp3"));
+            std::fs::write(&path, vec![i as u8; 4096]).unwrap();
+            fixture::point_at_audio(&location, i, path.to_str().unwrap(), 200).unwrap();
+        }
+        let db = rbl_db::Library::open(location.clone(), OpenMode::ReadOnly).unwrap();
+        let index = Arc::new(rbl_index::load(&db).unwrap().0);
+        drop(db);
+        let store = Arc::new(Store::new(location));
+        let list: u64 = fixture::playlist_id(0).parse().unwrap();
+        let listed: HashSet<u64> = index.source_rows(&TrackSource::Playlist(0)).iter().map(|&r| index.ids[r as usize]).collect();
+        assert_eq!(listed.len(), 3);
+        let others: Vec<u64> = index.ids.iter().copied().filter(|id| !listed.contains(id)).collect();
+
+        let held = || {
+            let seen = rbl_devices::inspect(&stick.0).expect("the stick holds an export");
+            let library = rbl_export::device_library::read(&stick.0, rbl_export::device_library::Format::OneLibrary).unwrap();
+            let ids: HashSet<u64> = library.tracks.iter().map(|t| t.master_content_id).collect();
+            assert_eq!(seen.tracks, ids.len(), "both libraries on the stick agree");
+            (ids, library.nodes.len())
+        };
+
+        let outcome = export_asked(&store, &index, Asked::songs(others[..2].to_vec()), &stick.0, false);
+        assert!(matches!(outcome, Outcome::Completed(_)), "{outcome:?}");
+        assert_eq!(held(), (others[..2].iter().copied().collect(), 0));
+
+        // One already there and one new.
+        let outcome = export_asked(&store, &index, Asked::songs(others[1..3].to_vec()), &stick.0, false);
+        assert!(matches!(outcome, Outcome::Completed(_)), "{outcome:?}");
+        assert_eq!(held(), (others[..3].iter().copied().collect(), 0));
+
+        // A playlist goes on beside them.
+        let outcome = export(&store, &index, vec![list], &stick.0, false);
+        assert!(matches!(outcome, Outcome::Completed(_)), "{outcome:?}");
+        assert_eq!(held(), (others[..3].iter().copied().chain(listed).collect(), 1));
     }
 
     #[test]
