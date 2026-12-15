@@ -19,6 +19,12 @@ const BACKGROUNDS: [&str; 9] = ["Default", "Pink", "Red", "Orange", "Yellow", "G
 pub fn panel(s: &App, mount: &Path, k: &Kit, layer: &mut Vec<El>) -> El {
     let stick = s.sticks.iter().find(|d| d.mount == mount);
     let name = stick.map_or_else(|| mount.file_name().map_or_else(|| "USB".to_owned(), |n| n.to_string_lossy().into_owned()), |d| d.name.clone());
+    if s.usb.folded {
+        // Changes not saved yet are easy to forget in a folded panel.
+        let title = if s.usb.current().is_some_and(UsbSettings::is_changed) { "USB settings, not saved" } else { "USB settings" };
+        let header = SidebarHeader::new(title).collapsed(true).on_toggle(|s: &mut App, _| s.usb.folded = false).build(k).key("usb-unfold");
+        return col().key("usb-panel").w_full().px(4.0).py(6.0).child(header);
+    }
     let space = stick.map(|d| format!("{} free of {} · {}", bytes(d.free_bytes), bytes(d.total_bytes), d.file_system));
     let tracks = stick.and_then(|d| d.export.as_ref()).map_or(0, |e| e.tracks);
     let mut about = col().w_full().gap(2.0).child(text(name).key("usb-title").font(k.ty.body_medium).color(k.c.text_base).wrap());
@@ -32,7 +38,14 @@ pub fn panel(s: &App, mount: &Path, k: &Kit, layer: &mut Vec<El>) -> El {
             .control_size(ControlSize::Small)
             .label("Close USB settings")
             .help("Close USB settings")
-            .on_press(|s: &mut App| s.usb.shown = None)
+            // With its songs on screen the title stays, so the settings are a click away.
+            .on_press(|s: &mut App| {
+                if s.usb_library.is_some() {
+                    s.usb.folded = true;
+                } else {
+                    s.usb.shown = None;
+                }
+            })
             .build(k)
             .key("usb-close"),
     );

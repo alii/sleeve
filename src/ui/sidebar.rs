@@ -7,6 +7,7 @@ use rune_kit::shell::{Sidebar, SidebarHeader, SidebarRow, SidebarSection};
 use crate::app::{App, DropTarget};
 use crate::library::{Browse, PlaylistKind};
 use crate::ui::icons;
+use crate::usb_library::{List, UsbLibrary};
 
 pub fn build(s: &App, k: &Kit) -> El {
     let total = s.loaded().map_or(0, |l| l.index.len());
@@ -14,7 +15,7 @@ pub fn build(s: &App, k: &Kit) -> El {
         .icon(&icons::COLLECTION)
         .detail(thousands(total))
         .height(27.0)
-        .selected(s.browse == Browse::Collection || s.drop_over == Some(DropTarget::Collection))
+        .selected(s.is_browsing(Browse::Collection) || s.drop_over == Some(DropTarget::Collection))
         .on_select(|s: &mut App, tx| s.browse_to(Browse::Collection, tx))
         .build(k)
         .key("nav-collection")
@@ -34,7 +35,7 @@ pub fn build(s: &App, k: &Kit) -> El {
             .icon(icon)
             .depth(n.depth)
             .height(25.0)
-            .selected(s.browse == Browse::Playlist(id) || s.drop_over == Some(DropTarget::Playlist(id)))
+            .selected(s.is_browsing(Browse::Playlist(id)) || s.drop_over == Some(DropTarget::Playlist(id)))
             .on_select(move |s: &mut App, tx| s.browse_to(Browse::Playlist(id), tx));
         if s.renaming == Some(id) {
             row = row.renaming(&s.rename, |s: &mut App| &mut s.rename, |s: &mut App, _| s.commit_rename(), |s: &mut App, _| s.cancel_rename());
@@ -89,13 +90,17 @@ pub fn build(s: &App, k: &Kit) -> El {
     let rows = (!s.playlists_closed).then_some(rows).into_iter().flatten();
     let playlists = col().key("nav-playlists").role("group").label("Playlists").w_full().gap(2.0).motion(k.motion.disclosure).child(header).children(rows);
 
-    let sticks = s.sticks.iter().map(|d| {
+    let sticks = s.sticks.iter().flat_map(|d| {
         let busy = s.exporting_to(&d.mount);
         let show = d.mount.clone();
         let mut row = SidebarRow::new(d.name.clone())
             .icon(&icons::USB)
             .height(if d.other_name().is_some() { 42.0 } else { 28.0 })
-            .on_select(move |s: &mut App, _| s.show_usb(show.clone()));
+            .selected(s.usb_library.as_ref().is_some_and(|u| u.mount == d.mount && u.list == List::All))
+            .on_select(move |s: &mut App, tx| {
+                s.open_usb(show.clone());
+                tx.scroll_to_instant("usb-tracks", 0.0, 0.0);
+            });
         if let Some(name) = d.other_name() {
             row = row.subtitle(name);
         }
@@ -120,9 +125,11 @@ pub fn build(s: &App, k: &Kit) -> El {
             None => help,
         };
         let mount = d.mount.clone();
-        row.build(k).key(format!("nav-stick-{}", d.mount.display())).help(help).on_secondary_press(move |s: &mut App, press, _: &mut rune::Tx| {
+        let stick = row.build(k).key(format!("nav-stick-{}", d.mount.display())).help(help).on_secondary_press(move |s: &mut App, press, _: &mut rune::Tx| {
             crate::ui::menus::stick_menu(s, mount.clone(), press);
-        })
+        });
+        let open = s.usb_library.as_ref().filter(|u| u.mount == d.mount);
+        std::iter::once(stick).chain(open.into_iter().flat_map(|u| usb_playlists(u, k)))
     });
     let devices = SidebarSection::new("Devices").key("nav-devices").count(s.sticks.len()).rows(sticks);
     // The same 8 points either side as the gap around the main panel.
@@ -134,6 +141,37 @@ pub fn build(s: &App, k: &Kit) -> El {
         sb = sb.footer(card);
     }
     sb.build(k)
+}
+
+/// The playlists on the stick that's open, under its row.
+fn usb_playlists(u: &UsbLibrary, k: &Kit) -> Vec<El> {
+    u.tree()
+        .into_iter()
+        .map(|(n, depth)| {
+            let (id, folder) = (n.id, n.folder);
+            let mut row = SidebarRow::new(n.name.clone())
+                .icon(if folder { &icons::FOLDER } else { &icons::PLAYLIST })
+                .depth(depth.saturating_add(1))
+                .height(25.0)
+                .selected(u.list == List::Playlist(id))
+                .on_select(move |s: &mut App, tx| {
+                    s.show_usb_list(List::Playlist(id));
+                    tx.scroll_to_instant("usb-tracks", 0.0, 0.0);
+                });
+            if folder {
+                row = row.on_double_click(move |s: &mut App, _| {
+                    if let Some(u) = &mut s.usb_library
+                        && !u.closed.remove(&id)
+                    {
+                        u.closed.insert(id);
+                    }
+                });
+            } else {
+                row = row.detail(n.tracks.len().to_string());
+            }
+            row.build(k).key(format!("nav-usb-pl-{id}"))
+        })
+        .collect()
 }
 
 pub fn bytes(b: u64) -> String {

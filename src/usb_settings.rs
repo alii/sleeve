@@ -193,6 +193,8 @@ enum Reread {
 pub struct UsbPanel {
     /// The stick on show. None when the panel is closed.
     pub shown: Option<PathBuf>,
+    /// Only the panel's title shows, leaving the sidebar to the stick's playlists.
+    pub folded: bool,
     /// The last stick's settings. Changes that aren't saved stay here if the panel is closed.
     pub settings: Option<UsbSettings>,
     /// Why the stick on show has no settings to change.
@@ -222,8 +224,19 @@ impl UsbPanel {
 }
 
 impl App {
+    /// A stick was clicked: its songs fill the list, and its settings wait folded under the
+    /// library. If they're already on show they stay as they are.
+    pub fn open_usb(&mut self, mount: PathBuf) {
+        if self.usb.shown.as_ref() != Some(&mount) {
+            self.show_usb(mount.clone());
+            self.usb.folded = true;
+        }
+        self.open_usb_library(mount);
+    }
+
     /// Shows a stick's settings under the library, in the sidebar.
     pub fn show_usb(&mut self, mount: PathBuf) {
+        self.usb.folded = false;
         self.sidebar.set_open(true);
         self.usb.shown = Some(mount.clone());
         self.usb.problem = None;
