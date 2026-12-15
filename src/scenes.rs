@@ -120,6 +120,37 @@ pub fn track_menu(s: &mut App) {
     s.menu = Some(crate::ui::menus::OpenMenu { what: crate::ui::menus::Context::Tracks(s.selected_ids()), at: (480.0, 260.0), sub: false });
 }
 
+/// The USB settings dialog, on `tab`, for a made-up stick.
+fn usb_settings_on(s: &mut App, tab: crate::usb_settings::Tab) {
+    selected(s);
+    let dir = std::env::temp_dir().join(format!("sleeve-scene-{}", std::process::id())).join("KINGSTON");
+    let _ = std::fs::create_dir_all(&dir);
+    if rbl_export::create_library(&dir, None, &[], None).is_ok()
+        && let Ok(mut u) = crate::usb_settings::UsbSettings::open(&dir)
+    {
+        u.name = rune::TextEdit::new("KINGSTON");
+        u.tab = tab;
+        s.usb_settings = Some(u);
+    }
+    let _ = std::fs::remove_dir_all(dir.parent().unwrap_or(&dir));
+}
+
+pub fn usb_display(s: &mut App) {
+    usb_settings_on(s, crate::usb_settings::Tab::Display);
+}
+
+pub fn usb_browse(s: &mut App) {
+    usb_settings_on(s, crate::usb_settings::Tab::Browse);
+}
+
+pub fn usb_sort(s: &mut App) {
+    usb_settings_on(s, crate::usb_settings::Tab::Sort);
+}
+
+pub fn usb_colours(s: &mut App) {
+    usb_settings_on(s, crate::usb_settings::Tab::Colours);
+}
+
 /// A search that matches nothing.
 pub fn empty(s: &mut App) {
     s.search = rune::TextEdit::new("zzzz nothing");

@@ -45,6 +45,8 @@ pub enum JobKind {
     Import,
     /// A USB stick being ejected.
     Eject,
+    /// A USB stick's player settings being saved.
+    UsbSettings,
     /// Hot cues placed on the selected tracks.
     AutoCue,
 }
@@ -59,6 +61,7 @@ impl JobKind {
             JobKind::Edit => "change",
             JobKind::Import => "import",
             JobKind::Eject => "eject",
+            JobKind::UsbSettings => "save",
             JobKind::AutoCue => "auto-cue",
         }
     }

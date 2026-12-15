@@ -10,6 +10,7 @@ pub mod statusbar;
 pub mod titlebar;
 pub mod tracks;
 pub mod update;
+mod usb_settings;
 
 use rune::{Cx, El, KeyEvent, Spring, Tx, col, el, row, text};
 use rune_kit::shell::{self, PaneMotion, SidebarToggle, SplitView, Toolbar};
@@ -155,6 +156,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     }
     menus::build(s, cx.window_layout("nav-new"), k, &mut layer);
     confirm(s, k, &mut layer);
+    usb_settings::dialog(s, k, &mut layer);
     filters::popover(s, k, &mut layer);
     // The update card lives at the foot of the sidebar. With the sidebar closed it floats in
     // the window's bottom left corner instead, above the status bar, so it's never hidden.

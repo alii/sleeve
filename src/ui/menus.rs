@@ -195,8 +195,9 @@ fn stick(s: &App, mount: &std::path::Path, menu: Menu) -> Menu {
     let none = all.is_empty();
     let export_all = if busy { format!("Export all playlists to {} (exporting…)", stick.name) } else { format!("Export all playlists to {}", stick.name) };
     let eject = if busy { format!("Eject {} (exporting…)", stick.name) } else { format!("Eject {}", stick.name) };
-    let (to, out) = (mount.to_owned(), mount.to_owned());
+    let (to, out, set) = (mount.to_owned(), mount.to_owned(), mount.to_owned());
     menu.item(act(export_all, move |s, _| s.export(Asked::playlists(all.clone()), to.clone())).disabled(busy || none))
+        .item(act("USB settings…", move |s, _| s.open_usb_settings(set.clone())).disabled(busy || stick.export.is_none()))
         .separator()
         .item(act(eject, move |s, _| s.eject(out.clone())).disabled(busy))
 }
