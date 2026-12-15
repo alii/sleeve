@@ -91,7 +91,14 @@ pub fn build(s: &App, k: &Kit) -> El {
 
     let sticks = s.sticks.iter().map(|d| {
         let busy = s.exporting_to(&d.mount);
-        let mut row = SidebarRow::new(d.name.clone()).icon(&icons::USB).height(28.0);
+        let show = d.mount.clone();
+        let mut row = SidebarRow::new(d.name.clone())
+            .icon(&icons::USB)
+            .height(if d.other_name().is_some() { 42.0 } else { 28.0 })
+            .on_select(move |s: &mut App, _| s.show_usb(show.clone()));
+        if let Some(name) = d.other_name() {
+            row = row.subtitle(name);
+        }
         let mount = d.mount.clone();
         let eject = rune_kit::IconButton::new(&icons::EJECT)
             .variant(rune_kit::IconButtonVariant::GhostMuted)
@@ -108,6 +115,10 @@ pub fn build(s: &App, k: &Kit) -> El {
         };
         let tracks = d.export.as_ref().map_or(0, |e| e.tracks);
         let help = if tracks > 0 { format!("{} · {tracks} tracks exported", d.file_system) } else { d.file_system.clone() };
+        let help = match d.other_name() {
+            Some(name) => format!("{help}\nCalled {name} on the player"),
+            None => help,
+        };
         let mount = d.mount.clone();
         row.build(k).key(format!("nav-stick-{}", d.mount.display())).help(help).on_secondary_press(move |s: &mut App, press, _: &mut rune::Tx| {
             crate::ui::menus::stick_menu(s, mount.clone(), press);
@@ -125,7 +136,7 @@ pub fn build(s: &App, k: &Kit) -> El {
     sb.build(k)
 }
 
-fn bytes(b: u64) -> String {
+pub fn bytes(b: u64) -> String {
     const GB: f64 = 1_000_000_000.0;
     let g = b as f64 / GB;
     if g >= 10.0 { format!("{g:.0} GB") } else if g >= 1.0 { format!("{g:.1} GB") } else { format!("{:.0} MB", b as f64 / 1_000_000.0) }

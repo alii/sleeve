@@ -4343,6 +4343,7 @@ dependencies = [
  "rbl-devices",
  "rbl-export",
  "rbl-index",
+ "rbl-onelibrary",
  "resvg",
  "rune",
  "rune-kit",

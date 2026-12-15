@@ -17,6 +17,7 @@ rbl-anlz = { path = "crates/rbl-anlz" }
 rbl-audio = { path = "crates/rbl-audio" }
 rbl-analysis = { path = "crates/rbl-analysis" }
 rbl-export = { path = "crates/rbl-export" }
+rbl-onelibrary = { path = "crates/rbl-onelibrary" }
 rbl-devices = { path = "crates/rbl-devices" }
 rbl-deck = { path = "crates/rbl-deck" }
 

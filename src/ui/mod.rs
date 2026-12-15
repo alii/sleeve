@@ -10,6 +10,7 @@ pub mod statusbar;
 pub mod titlebar;
 pub mod tracks;
 pub mod update;
+mod usb_settings;
 
 use rune::{Cx, El, KeyEvent, Spring, Tx, col, el, row, text};
 use rune_kit::shell::{self, PaneMotion, SidebarToggle, SplitView, Toolbar};
@@ -134,8 +135,21 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let toolbar = toolbar
         .trailing(row().gap(8.0).center_y().child(analyse).child(filter).child(search).child(inspector_toggle).children(clear_caption));
 
+    // A stick's settings share the sidebar with the library, under it.
+    let mut left = sidebar::build(s, k);
+    if let Some(mount) = &s.usb.shown {
+        let settings = usb_settings::panel(s, mount, k, &mut layer);
+        left = col()
+            .key("sidebar-split")
+            .w_full()
+            .h_full()
+            .min_h(0.0)
+            .child(col().w_full().grow(2.0).flex_basis(0.0).min_h(0.0).child(left))
+            .child(el().w_full().h(1.0).fill(c.border_muted))
+            .child(col().key("usb-pane").w_full().grow(3.0).flex_basis(0.0).min_h(0.0).child(settings));
+    }
     let split = SplitView::new(main)
-        .sidebar(&s.sidebar, |s: &mut App| &mut s.sidebar, sidebar::build(s, k))
+        .sidebar(&s.sidebar, |s: &mut App| &mut s.sidebar, left)
         .inspector(&s.inspector, |s: &mut App| &mut s.inspector, inspector)
         .toolbar(toolbar)
         // On Windows the Sleeve menu sits where the traffic lights do on a Mac, so the row clears it.

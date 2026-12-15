@@ -27,13 +27,23 @@ use crate::store::Store;
 /// A volume an export could go to, and what an earlier export left on it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stick {
+    /// What the computer calls the drive.
     pub name: String,
+    /// The name a player shows for it. None before anything is exported to it.
+    pub player_name: Option<String>,
     pub mount: PathBuf,
     pub free_bytes: u64,
     pub total_bytes: u64,
     pub file_system: String,
     /// What's already exported there. None for a stick with no export on it.
     pub export: Option<rbl_devices::DeviceExport>,
+}
+
+impl Stick {
+    /// The player's name for it, when that isn't the computer's.
+    pub fn other_name(&self) -> Option<&str> {
+        self.player_name.as_deref().filter(|n| *n != self.name)
+    }
 }
 
 /// The volumes worth offering as export destinations.
@@ -46,8 +56,10 @@ pub fn sticks() -> Vec<Stick> {
 
 fn describe(device: rbl_devices::Device) -> Stick {
     let export = rbl_devices::inspect(&device.mount_point);
+    let player_name = export.as_ref().and_then(|_| rbl_devices::settings::read(&device.mount_point).library).map(|l| l.device_name.trim().to_owned()).filter(|n| !n.is_empty());
     Stick {
         name: device.name,
+        player_name,
         mount: device.mount_point,
         free_bytes: device.free_bytes,
         total_bytes: device.total_bytes,
@@ -849,6 +861,14 @@ mod tests {
         assert_eq!((seen.tracks, seen.ours), (3, true));
         let settings = rbl_devices::settings::read(&stick.0).library.expect("the stick's settings");
         assert_eq!(settings.device_name, stick.0.file_name().unwrap().to_string_lossy(), "the stick is named after its volume");
+
+        // Renamed for the player, it's listed with both names.
+        let listed = || describe(rbl_devices::Device { name: "NO NAME".into(), mount_point: stick.0.clone(), free_bytes: 0, total_bytes: 0, file_system: "FAT32".into(), removable: true, volume_id: String::new() });
+        let was = rbl_devices::settings::read(&stick.0);
+        let mut wanted = was.clone();
+        wanted.library.as_mut().unwrap().device_name = "FRIDAY".into();
+        rbl_devices::settings::write_changes(&stick.0, &was, &wanted).unwrap();
+        assert_eq!((listed().name.as_str(), listed().player_name.as_deref()), ("NO NAME", Some("FRIDAY")));
 
         // Stopped before it starts, an exported stick is byte for byte as it was.
         let before = files(&stick.0);
