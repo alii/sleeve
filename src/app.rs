@@ -136,7 +136,7 @@ pub struct App {
     pub sticks: Vec<crate::export::Stick>,
     sticks_rx: Option<Receiver<Vec<crate::export::Stick>>>,
     mounts: Option<(rbl_devices::mounts::MountWatcher, Receiver<()>)>,
-    /// Which drive each export job is writing to, so a drive can't be given two at once.
+    /// Which drive each job is writing to or copying from, so a drive can't be given two at once.
     pub export_targets: std::collections::HashMap<crate::jobs::JobId, std::path::PathBuf>,
     pub images: Option<ImageCache>,
     pub artwork: Option<(Row, rune::Image)>,
@@ -437,7 +437,7 @@ impl App {
         }
         self.take_created(&finished);
         self.usb_saved(&finished);
-        if finished.iter().any(|(_, kind)| matches!(kind, JobKind::Export | JobKind::Eject | JobKind::UsbSettings)) {
+        if finished.iter().any(|(_, kind)| matches!(kind, JobKind::Export | JobKind::Eject | JobKind::UsbSettings | JobKind::UsbCopy)) {
             self.refresh_sticks();
         }
         let live: Vec<_> = self.jobs.list().iter().map(|j| j.id).collect();
@@ -452,7 +452,7 @@ impl App {
                 self.spawn_analysis(title, tracks);
             }
         }
-        if finished.iter().any(|(_, kind)| matches!(kind, JobKind::Analysis | JobKind::Edit | JobKind::Import | JobKind::AutoCue)) {
+        if finished.iter().any(|(_, kind)| matches!(kind, JobKind::Analysis | JobKind::Edit | JobKind::Import | JobKind::AutoCue | JobKind::UsbCopy)) {
             self.start_reload();
         }
         changed |= self.tick_edit(tx);
@@ -702,6 +702,11 @@ impl App {
         let Some(l) = self.loaded() else { return };
         let store = l.store.clone();
         self.jobs.spawn(JobKind::Analysis, title, move |rep| crate::analysis::run(&store, tracks, rep));
+    }
+
+    /// Once this job is done, the songs it left in `tracks` are analysed.
+    pub(crate) fn analyse_after(&mut self, job: crate::jobs::JobId, tracks: crate::import::Added) {
+        self.imports.push((job, tracks));
     }
 
     /// Adds songs dropped from Finder to the library, and to `playlist` if it's given and is a

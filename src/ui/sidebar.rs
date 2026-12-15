@@ -169,7 +169,9 @@ fn usb_playlists(u: &UsbLibrary, k: &Kit) -> Vec<El> {
             } else {
                 row = row.detail(n.tracks.len().to_string());
             }
-            row.build(k).key(format!("nav-usb-pl-{id}"))
+            row.build(k).key(format!("nav-usb-pl-{id}")).on_secondary_press(move |s: &mut App, press, _: &mut rune::Tx| {
+                crate::ui::menus::on_stick_menu(s, crate::usb_copy::Wanted::Playlist(id), press);
+            })
         })
         .collect()
 }

@@ -203,6 +203,13 @@ pub fn usb_playlist(s: &mut App) {
     }
 }
 
+/// The right-click menu on a song on the stick.
+pub fn usb_menu(s: &mut App) {
+    usb_songs(s);
+    let ids = s.usb_library.as_ref().map_or_else(Vec::new, |u| u.selected().iter().map(|r| r.id).collect());
+    s.menu = Some(crate::ui::menus::OpenMenu { what: crate::ui::menus::Context::OnStick(crate::usb_copy::Wanted::Songs(ids)), at: (420.0, 130.0), sub: false });
+}
+
 /// The same stick, with a name on the player that isn't the computer's, a change to save and a menu's entries showing.
 pub fn usb_changed(s: &mut App) {
     usb(s);

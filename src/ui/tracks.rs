@@ -111,7 +111,7 @@ fn column_of_path(path: &str) -> Option<String> {
 }
 
 /// The track id in an element path inside the table: the segment after `rows`.
-fn row_of_path(path: &str) -> Option<String> {
+pub fn row_of_path(path: &str) -> Option<String> {
     let mut parts = path.split('/');
     parts.by_ref().find(|p| *p == "rows")?;
     parts.next().filter(|id| id.chars().all(|c| c.is_ascii_digit()) && !id.is_empty()).map(str::to_owned)
