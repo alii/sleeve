@@ -1,11 +1,11 @@
-//! The right-hand panel for a USB stick: what it tells the player to show.
+//! The panel under the library for a USB stick: what it tells the player to show.
 
 use std::path::Path;
 
 use rbl_devices::settings::{KeyDisplay, OverviewWaveform, WaveformColor, WaveformPosition};
 use rune::{El, col, el, row, spacer, text};
 use rune_kit::shell::SidebarHeader;
-use rune_kit::{Button, ButtonVariant, Checkbox, ControlSize, IconButton, IconButtonVariant, Kit, SegmentedControl, Select, SelectOption, TextInput};
+use rune_kit::{Button, ButtonVariant, Checkbox, ControlSize, IconButton, IconButtonVariant, Kit, SegmentedControl, SegmentedMetrics, Select, SelectOption, TextInput};
 
 use crate::app::App;
 use crate::ui::icons;
@@ -15,7 +15,7 @@ use crate::usb_settings::{Section, Tab, UsbSettings};
 
 const BACKGROUNDS: [&str; 9] = ["Default", "Pink", "Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple"];
 
-/// `mount`'s name, space and settings, in place of the track details.
+/// `mount`'s name, space and settings.
 pub fn panel(s: &App, mount: &Path, k: &Kit, layer: &mut Vec<El>) -> El {
     let stick = s.sticks.iter().find(|d| d.mount == mount);
     let name = stick.map_or_else(|| mount.file_name().map_or_else(|| "USB".to_owned(), |n| n.to_string_lossy().into_owned()), |d| d.name.clone());
@@ -26,8 +26,17 @@ pub fn panel(s: &App, mount: &Path, k: &Kit, layer: &mut Vec<El>) -> El {
     if tracks > 0 {
         about = about.child(text(if tracks == 1 { "1 track on it".to_owned() } else { format!("{tracks} tracks on it") }).font(k.ty.small).color(k.c.text_muted));
     }
-    let head = row().w_full().gap(12.0).child(el().size(40.0, 40.0).radius(k.radius.md).fill(k.c.layer_02).center().child(rune::icon(&icons::USB, 20.0).color(k.c.icon_muted))).child(about.grow(1.0).min_w(0.0));
-    let mut body = col().key("usb-body").w_full().padding(16.0).gap(16.0).child(head);
+    let head = row().w_full().gap(12.0).child(about.grow(1.0).min_w(0.0)).child(
+        IconButton::new(&icons::CLOSE)
+            .variant(IconButtonVariant::GhostMuted)
+            .control_size(ControlSize::Small)
+            .label("Close USB settings")
+            .help("Close USB settings")
+            .on_press(|s: &mut App| s.usb.shown = None)
+            .build(k)
+            .key("usb-close"),
+    );
+    let mut body = col().key("usb-body").w_full().px(12.0).py(14.0).gap(14.0).child(head);
     let Some(u) = s.usb.current() else {
         let note = s.usb.problem.clone().unwrap_or_else(|| "Reading its settings…".to_owned());
         return col().key("usb-panel").w_full().h_full().child(body.child(text(note).font(k.ty.small).color(k.c.text_muted).w_full().wrap()));
@@ -62,28 +71,22 @@ pub fn panel(s: &App, mount: &Path, k: &Kit, layer: &mut Vec<El>) -> El {
     let busy = s.exporting_to(&u.mount);
     let mut out = col().key("usb-panel").w_full().h_full().min_h(0.0).child(col().key("usb-scroll").w_full().grow(1.0).min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(body));
     if u.is_changed() {
+        // Why Save can't be pressed, if it can't.
         let note = if s.usb.is_saving() {
-            "Saving…"
+            Some("Saving…")
         } else if busy {
-            "Wait for the export to finish."
-        } else if u.can_save() {
-            "Not saved yet"
+            Some("Wait for the export to finish.")
+        } else if !u.can_save() {
+            Some("Give it a name first.")
         } else {
-            "Give it a name first"
+            None
         };
-        out = out.child(
-            row()
-                .key("usb-footer")
-                .w_full()
-                .px(16.0)
-                .py(12.0)
-                .gap(8.0)
-                .center_y()
-                .child(text(note).font(k.ty.small).color(k.c.text_muted).truncate().shrink())
-                .child(spacer())
-                .child(Button::new("Revert").variant(ButtonVariant::Outline).disabled(s.usb.is_saving()).on_press(|s: &mut App| s.revert_usb()).build(k).key("usb-revert"))
-                .child(Button::new("Save").variant(ButtonVariant::Contrast).disabled(busy || !u.can_save()).on_press(|s: &mut App| s.save_usb()).build(k).key("usb-save")),
-        );
+        let buttons = row()
+            .w_full()
+            .gap(8.0)
+            .child(Button::new("Revert").variant(ButtonVariant::Outline).disabled(s.usb.is_saving()).on_press(|s: &mut App| s.revert_usb()).build(k).key("usb-revert").grow(1.0))
+            .child(Button::new("Save").variant(ButtonVariant::Contrast).disabled(busy || !u.can_save()).on_press(|s: &mut App| s.save_usb()).build(k).key("usb-save").grow(1.0));
+        out = out.child(col().key("usb-footer").w_full().px(12.0).py(10.0).gap(8.0).children(note.map(|t| text(t).font(k.ty.small).color(k.c.text_muted).wrap())).child(buttons));
     }
     out
 }
@@ -95,6 +98,9 @@ fn setting(label: &str, control: El, k: &Kit) -> El {
 
 /// A choice that changes one display setting.
 fn choice(key: &str, label: &str, options: &[&str], on: usize, set: impl Fn(&mut rbl_devices::settings::DevSetting, usize) + Clone + 'static, k: &Kit) -> El {
+    // Less padding than usual, so three options fit in the sidebar.
+    let mut tight = k.clone();
+    tight.metrics.segmented = Some(SegmentedMetrics { padding_x: 6.0, ..SegmentedMetrics::kit(k) });
     let control = SegmentedControl::new(options, Some(on))
         .label(label)
         .width(None)
@@ -103,7 +109,7 @@ fn choice(key: &str, label: &str, options: &[&str], on: usize, set: impl Fn(&mut
                 set(dev, i);
             }
         })
-        .build(k)
+        .build(&tight)
         .key(key.to_owned());
     setting(label, control, k)
 }
@@ -123,8 +129,8 @@ fn display(u: &UsbSettings, k: &Kit) -> El {
         let ink = u8::try_from(i).ok().and_then(track_color).unwrap_or(k.c.layer_03);
         let ring = if i == picked { k.c.text_base } else { rune::Color::TRANSPARENT };
         el().key(format!("usb-background-{i}"))
-            .size(24.0, 24.0)
-            .radius(12.0)
+            .size(20.0, 20.0)
+            .radius(10.0)
             .border(1.5, ring)
             .center()
             .cursor(rune::Cursor::Pointer)
@@ -137,7 +143,7 @@ fn display(u: &UsbSettings, k: &Kit) -> El {
                     u.set_background(i64::try_from(i).unwrap_or(0));
                 }
             })
-            .child(el().size(16.0, 16.0).radius(8.0).fill(ink))
+            .child(el().size(13.0, 13.0).radius(6.5).fill(ink))
     });
     let mut out = col().w_full().gap(8.0).child(setting("Name on the player", name, k)).child(setting(
         "Background colour",
@@ -154,7 +160,7 @@ fn display(u: &UsbSettings, k: &Kit) -> El {
     let at = |found: Option<usize>| found.unwrap_or(0);
     out = out
         .child(choice("usb-wave", "Waveform colour", &["Blue", "RGB", "3-band"], at(COLOURS.iter().position(|v| *v == dev.color)), |d, i| d.color = COLOURS[i], k))
-        .child(choice("usb-key", "Key style (Am or 8A)", &["Classic", "Alphanumeric"], at(KEYS.iter().position(|v| *v == dev.key_display)), |d, i| d.key_display = KEYS[i], k))
+        .child(choice("usb-key", "Key style", &["Am", "8A"], at(KEYS.iter().position(|v| *v == dev.key_display)), |d, i| d.key_display = KEYS[i], k))
         .child(choice("usb-overview", "Overview waveform", &["Half", "Full"], at(OVERVIEWS.iter().position(|v| *v == dev.overview)), |d, i| d.overview = OVERVIEWS[i], k))
         .child(choice("usb-position", "Play marker", &["Centre", "Left"], at(POSITIONS.iter().position(|v| *v == dev.position)), |d, i| d.position = POSITIONS[i], k));
     out.child(text("Some players use their own setting instead of the USB's.").font(k.ty.small).color(k.c.text_faint).w_full().wrap())

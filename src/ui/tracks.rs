@@ -53,7 +53,6 @@ pub fn build(s: &App, width: f32, k: &Kit) -> El {
         .cell(move |s: &App, i, col| cell(s, i, col, &kit))
         .on_sort(|s: &mut App, col, dir, _| s.set_sort(col, dir))
         .on_select(|s: &mut App, id, tx| {
-            s.usb.shown = None;
             s.sync_artwork();
             s.track_clicked(id, tx);
             s.select_loads(id, tx);
@@ -96,7 +95,6 @@ pub fn build(s: &App, width: f32, k: &Kit) -> El {
             {
                 s.table.clear_selection();
                 s.table.select(id);
-                s.usb.shown = None;
                 s.sync_artwork();
             }
             crate::ui::menus::track_menu(s, press);

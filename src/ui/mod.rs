@@ -125,7 +125,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     // which makes room.
     let caption = chrome.as_ref().map(|ch| ch.caption);
     let clear_caption = caption.filter(|_| !s.inspector.is_open()).map(|(w, _)| el().key("caption-clear").w((w - frame).max(0.0)).a11y_hidden());
-    let mut inspector = if let Some(mount) = &s.usb.shown { usb_settings::panel(s, mount, k, &mut layer) } else { inspector::build(s, cx.layout_size("insp-wave-strip"), k) };
+    let mut inspector = inspector::build(s, cx.layout_size("insp-wave-strip"), k);
     if let Some((_, h)) = caption {
         inspector = col().key("inspector-below-caption").w_full().h_full().pt(h).child(inspector);
     }
@@ -135,8 +135,21 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let toolbar = toolbar
         .trailing(row().gap(8.0).center_y().child(analyse).child(filter).child(search).child(inspector_toggle).children(clear_caption));
 
+    // A stick's settings share the sidebar with the library, under it.
+    let mut left = sidebar::build(s, k);
+    if let Some(mount) = &s.usb.shown {
+        let settings = usb_settings::panel(s, mount, k, &mut layer);
+        left = col()
+            .key("sidebar-split")
+            .w_full()
+            .h_full()
+            .min_h(0.0)
+            .child(col().w_full().grow(2.0).flex_basis(0.0).min_h(0.0).child(left))
+            .child(el().w_full().h(1.0).fill(c.border_muted))
+            .child(col().key("usb-pane").w_full().grow(3.0).flex_basis(0.0).min_h(0.0).child(settings));
+    }
     let split = SplitView::new(main)
-        .sidebar(&s.sidebar, |s: &mut App| &mut s.sidebar, sidebar::build(s, k))
+        .sidebar(&s.sidebar, |s: &mut App| &mut s.sidebar, left)
         .inspector(&s.inspector, |s: &mut App| &mut s.inspector, inspector)
         .toolbar(toolbar)
         // On Windows the Sleeve menu sits where the traffic lights do on a Mac, so the row clears it.

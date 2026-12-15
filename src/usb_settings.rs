@@ -177,18 +177,30 @@ impl Pending {
 
 pub type Opening = Receiver<(PathBuf, Result<UsbSettings, String>)>;
 
-/// What the right-hand panel shows for a stick clicked in the sidebar.
+/// What settings just read from a stick do to the ones on show.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reread {
+    /// Take their place, changes and all.
+    Replace,
+    /// Take their place unless there are changes.
+    Refresh,
+    /// Become what later changes are measured against. Anything changed during the save stays.
+    Saved,
+}
+
+/// What the panel under the library shows: the stick last clicked.
 #[derive(Default)]
 pub struct UsbPanel {
-    /// The stick on show. None when the panel shows a track.
+    /// The stick on show. None when the panel is closed.
     pub shown: Option<PathBuf>,
-    /// The last stick's settings. Changes that aren't saved stay here while a track is on show.
+    /// The last stick's settings. Changes that aren't saved stay here if the panel is closed.
     pub settings: Option<UsbSettings>,
     /// Why the stick on show has no settings to change.
     pub problem: Option<String>,
     pub open: Vec<Section>,
-    rx: Option<Opening>,
-    saving: Option<JobId>,
+    rx: Option<(Opening, Reread)>,
+    /// The save under way, and what it's writing.
+    saving: Option<(JobId, DeviceSettings)>,
     /// Stands in for a field whose settings have just gone.
     pub spare: TextEdit,
     pub spare_select: SelectState,
@@ -210,25 +222,25 @@ impl UsbPanel {
 }
 
 impl App {
-    /// Shows a stick's settings in the right-hand panel.
+    /// Shows a stick's settings under the library, in the sidebar.
     pub fn show_usb(&mut self, mount: PathBuf) {
-        self.inspector.set_open(true);
+        self.sidebar.set_open(true);
         self.usb.shown = Some(mount.clone());
         self.usb.problem = None;
         let keep = self.usb.saving.is_some() || (self.usb.changed() && self.usb.settings.as_ref().is_some_and(|u| u.mount == mount));
         if !keep {
-            self.read_usb(mount);
+            self.read_usb(mount, Reread::Replace);
         }
     }
 
     /// Drops any changes and reads the stick again.
     pub fn revert_usb(&mut self) {
         if let Some(mount) = self.usb.shown.clone() {
-            self.read_usb(mount);
+            self.read_usb(mount, Reread::Replace);
         }
     }
 
-    fn read_usb(&mut self, mount: PathBuf) {
+    fn read_usb(&mut self, mount: PathBuf, why: Reread) {
         let (tx, rx) = channel();
         let waker = self.waker.clone();
         std::thread::spawn(move || {
@@ -238,13 +250,26 @@ impl App {
                 w();
             }
         });
-        self.usb.rx = Some(rx);
+        self.usb.rx = Some((rx, why));
     }
 
     /// Takes in settings read from a stick. Returns whether anything changed on screen.
     pub fn poll_usb(&mut self) -> bool {
-        let Some(Ok((mount, opened))) = self.usb.rx.as_ref().map(Receiver::try_recv) else { return false };
+        let Some((rx, why)) = &self.usb.rx else { return false };
+        let (Ok((mount, opened)), why) = (rx.try_recv(), *why) else { return false };
         self.usb.rx = None;
+        let same = self.usb.settings.as_ref().is_some_and(|u| u.mount == mount);
+        if same && self.usb.changed() {
+            match (why, &opened, &mut self.usb.settings) {
+                (Reread::Refresh, ..) => return false,
+                (Reread::Saved, Ok(read), Some(u)) => {
+                    u.was = read.was.clone();
+                    u.clean = read.clean.clone();
+                    return true;
+                }
+                _ => {}
+            }
+        }
         match opened {
             Ok(settings) => {
                 self.usb.settings = Some(settings);
@@ -269,7 +294,7 @@ impl App {
         }
         match self.usb.shown.clone() {
             Some(mount) if !here(&mount) => self.usb.shown = None,
-            Some(mount) if !self.usb.changed() && self.usb.saving.is_none() => self.read_usb(mount),
+            Some(mount) if !self.usb.changed() && self.usb.saving.is_none() && self.usb.rx.is_none() => self.read_usb(mount, Reread::Refresh),
             _ => {}
         }
     }
@@ -280,25 +305,27 @@ impl App {
             return;
         }
         let pending = u.pending();
+        let saved = pending.wanted.clone();
         let mount = pending.mount.clone();
-        let name = self.sticks.iter().find(|s| s.mount == mount).map_or_else(|| u.name.text.trim().to_owned(), |s| s.name.clone());
+        let name = u.name.text.trim().to_owned();
         let id = self.jobs.spawn(JobKind::UsbSettings, format!("Saving settings to {name}"), move |_| match pending.write() {
             Ok(()) => Outcome::Completed(format!("Saved the settings on {name}.")),
             Err(message) => Outcome::Failed(message),
         });
         // Nothing else may write to the stick, or eject it, until this is done.
         self.export_targets.insert(id, mount);
-        self.usb.saving = Some(id);
+        self.usb.saving = Some((id, saved));
     }
 
     /// A save that worked reads the stick back. One that failed keeps the changes to try again.
     pub fn usb_saved(&mut self, finished: &[(JobId, JobKind)]) {
-        let Some(id) = self.usb.saving.filter(|id| finished.iter().any(|(f, _)| f == id)) else { return };
-        self.usb.saving = None;
+        let Some((id, saved)) = self.usb.saving.take_if(|(id, _)| finished.iter().any(|(f, _)| f == id)) else { return };
         if matches!(self.jobs.get(id).map(|j| &j.phase), Some(Phase::Done { outcome: Outcome::Completed(_), .. }))
-            && let Some(u) = self.usb.settings.take()
+            && let Some(u) = &mut self.usb.settings
         {
-            self.read_usb(u.mount);
+            u.clean = saved;
+            let mount = u.mount.clone();
+            self.read_usb(mount, Reread::Saved);
         }
     }
 }
@@ -394,5 +421,36 @@ mod tests {
         first.name = TextEdit::new("FIRST");
         assert!(first.pending().write_unguarded().is_err());
         assert_eq!(UsbSettings::open(&stick.0).unwrap().name.text, "SECOND");
+    }
+
+    #[test]
+    fn a_read_in_the_background_never_drops_changes() {
+        let stick = Stick::new("background");
+        let mut app = App::new();
+        app.usb.shown = Some(stick.0.clone());
+        let arrives = |app: &mut App, why| {
+            let (tx, rx) = channel();
+            tx.send((stick.0.clone(), UsbSettings::open(&stick.0))).unwrap();
+            app.usb.rx = Some((rx, why));
+            app.poll_usb();
+        };
+        arrives(&mut app, Reread::Replace);
+        app.usb.settings.as_mut().unwrap().set_background(3);
+        arrives(&mut app, Reread::Refresh);
+        assert_eq!(app.usb.settings.as_ref().unwrap().background(), 3);
+
+        // Saved, then changed again before it's read back: the new change is kept and can be saved.
+        let saved = app.usb.settings.as_ref().unwrap().pending();
+        saved.write_unguarded().unwrap();
+        app.usb.settings.as_mut().unwrap().set_background(5);
+        arrives(&mut app, Reread::Saved);
+        let u = app.usb.settings.as_ref().unwrap();
+        assert!(u.is_changed());
+        assert_eq!(u.background(), 5);
+        u.pending().write_unguarded().unwrap();
+
+        arrives(&mut app, Reread::Replace);
+        assert!(!app.usb.settings.as_ref().unwrap().is_changed());
+        assert_eq!(app.usb.settings.as_ref().unwrap().background(), 5);
     }
 }

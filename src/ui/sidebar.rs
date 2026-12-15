@@ -14,7 +14,7 @@ pub fn build(s: &App, k: &Kit) -> El {
         .icon(&icons::COLLECTION)
         .detail(thousands(total))
         .height(30.0)
-        .selected((s.usb.shown.is_none() && s.browse == Browse::Collection) || s.drop_over == Some(DropTarget::Collection))
+        .selected(s.browse == Browse::Collection || s.drop_over == Some(DropTarget::Collection))
         .on_select(|s: &mut App, tx| s.browse_to(Browse::Collection, tx))
         .build(k)
         .key("nav-collection")
@@ -34,7 +34,7 @@ pub fn build(s: &App, k: &Kit) -> El {
             .icon(icon)
             .depth(n.depth)
             .height(28.0)
-            .selected((s.usb.shown.is_none() && s.browse == Browse::Playlist(id)) || s.drop_over == Some(DropTarget::Playlist(id)))
+            .selected(s.browse == Browse::Playlist(id) || s.drop_over == Some(DropTarget::Playlist(id)))
             .on_select(move |s: &mut App, tx| s.browse_to(Browse::Playlist(id), tx));
         if s.renaming == Some(id) {
             row = row.renaming(&s.rename, |s: &mut App| &mut s.rename, |s: &mut App, _| s.commit_rename(), |s: &mut App, _| s.cancel_rename());
@@ -94,9 +94,11 @@ pub fn build(s: &App, k: &Kit) -> El {
         let show = d.mount.clone();
         let mut row = SidebarRow::new(d.name.clone())
             .icon(&icons::USB)
-            .height(28.0)
-            .selected(s.usb.shown.as_ref() == Some(&d.mount))
+            .height(if d.other_name().is_some() { 42.0 } else { 28.0 })
             .on_select(move |s: &mut App, _| s.show_usb(show.clone()));
+        if let Some(name) = d.other_name() {
+            row = row.subtitle(name);
+        }
         let mount = d.mount.clone();
         let eject = rune_kit::IconButton::new(&icons::EJECT)
             .variant(rune_kit::IconButtonVariant::GhostMuted)
@@ -113,6 +115,10 @@ pub fn build(s: &App, k: &Kit) -> El {
         };
         let tracks = d.export.as_ref().map_or(0, |e| e.tracks);
         let help = if tracks > 0 { format!("{} · {tracks} tracks exported", d.file_system) } else { d.file_system.clone() };
+        let help = match d.other_name() {
+            Some(name) => format!("{help}\nCalled {name} on the player"),
+            None => help,
+        };
         let mount = d.mount.clone();
         row.build(k).key(format!("nav-stick-{}", d.mount.display())).help(help).on_secondary_press(move |s: &mut App, press, _: &mut rune::Tx| {
             crate::ui::menus::stick_menu(s, mount.clone(), press);

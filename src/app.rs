@@ -118,7 +118,7 @@ pub struct App {
     pub shown_columns: std::cell::RefCell<Vec<String>>,
     /// A question on screen before something is deleted.
     pub confirm: Option<crate::edits::Confirm>,
-    /// The stick shown in the right-hand panel, and its settings.
+    /// The stick whose settings are open under the library.
     pub usb: crate::usb_settings::UsbPanel,
     /// A playlist being made, and the id its job hands back.
     pub(crate) created: Option<(crate::jobs::JobId, crate::edits::Slot<String>)>,
@@ -538,7 +538,6 @@ impl App {
     }
 
     pub fn browse_to(&mut self, b: Browse, tx: &mut Tx) {
-        self.usb.shown = None;
         if self.browse == b {
             return;
         }

@@ -116,11 +116,11 @@ pub fn analyse_menu(s: &mut App) {
 /// The right-click menu on a song, with a drive to export to.
 pub fn track_menu(s: &mut App) {
     selected(s);
-    s.sticks = vec![crate::export::Stick { name: "KINGSTON".into(), mount: "/Volumes/KINGSTON".into(), free_bytes: 20_000_000_000, total_bytes: 32_000_000_000, file_system: "FAT32".into(), export: None }];
+    s.sticks = vec![crate::export::Stick { name: "KINGSTON".into(), player_name: None, mount: "/Volumes/KINGSTON".into(), free_bytes: 20_000_000_000, total_bytes: 32_000_000_000, file_system: "FAT32".into(), export: None }];
     s.menu = Some(crate::ui::menus::OpenMenu { what: crate::ui::menus::Context::Tracks(s.selected_ids()), at: (480.0, 260.0), sub: false });
 }
 
-/// A made-up stick clicked in the sidebar, its settings in the right-hand panel.
+/// A made-up stick clicked in the sidebar, its settings under the library.
 pub fn usb(s: &mut App) {
     selected(s);
     let root = std::env::temp_dir().join(format!("sleeve-scene-{}", std::process::id()));
@@ -130,13 +130,14 @@ pub fn usb(s: &mut App) {
         s.usb.settings = crate::usb_settings::UsbSettings::open(&dir).ok();
     }
     let _ = std::fs::remove_dir_all(&root);
-    s.sticks = vec![crate::export::Stick { name: "KINGSTON".into(), mount: dir.clone(), free_bytes: 20_000_000_000, total_bytes: 32_000_000_000, file_system: "FAT32".into(), export: None }];
+    s.sticks = vec![crate::export::Stick { name: "KINGSTON".into(), player_name: None, mount: dir.clone(), free_bytes: 20_000_000_000, total_bytes: 32_000_000_000, file_system: "FAT32".into(), export: None }];
     s.usb.shown = Some(dir);
 }
 
-/// The same, with a change to save and a menu's entries showing.
+/// The same stick, with a name on the player that isn't the computer's, a change to save and a menu's entries showing.
 pub fn usb_changed(s: &mut App) {
     usb(s);
+    s.sticks[0].player_name = Some("poggies".into());
     if let Some(u) = &mut s.usb.settings {
         u.set_background(8);
     }
