@@ -285,6 +285,14 @@ impl App {
         self.spawn_load(move || library::reload(location, generation));
     }
 
+    /// Coming back to the window: another app may have changed the library or a USB since.
+    pub fn look_again(&mut self) {
+        self.refresh_sticks();
+        if self.loaded().is_some_and(|l| library::stamp(&l.location) != l.stamp) {
+            self.start_reload();
+        }
+    }
+
     /// Reads the plugged-in drives again on a worker. Each one is inspected once, not polled.
     pub fn refresh_sticks(&mut self) {
         let (tx, rx) = channel();

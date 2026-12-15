@@ -56,7 +56,11 @@ fn main() {
     let chrome = Chrome { full_size_content: true, traffic_lights: Some((26.0, 25.0)), drag_regions: true };
     // In the Sleeve menu on a Mac. On Windows it's in the menu in Sleeve's own title bar.
     let check = rune::MenuItem::new("Check for Updates…", |s: &mut App, _| s.update.check_now()).id("check-updates");
-    let app = rune::App::new(spec).chrome(chrome).menu_item(check);
+    let app = rune::App::new(spec).chrome(chrome).menu_item(check).on_focus(|s: &mut App, focused, _| {
+        if focused {
+            s.look_again();
+        }
+    });
     // Windows: no system title bar. Rune draws the caption buttons over the top-right corner, and
     // ui::titlebar places the Sleeve menu where the traffic lights are on a Mac.
     #[cfg(windows)]
