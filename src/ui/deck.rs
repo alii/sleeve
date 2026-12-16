@@ -422,6 +422,9 @@ fn ramp_tools(s: &App, change: Option<crate::grid_map::Change>, width: f32, k: &
         .build(k)
         .key("deck-ramp-to")
         .help("Type the tempo it changes to and press Return. The bars stay and the end moves to fit");
+    // A new change waits on its tempo, so the empty box is ringed in the tempo colour until
+    // it's typed in. Clicking in shows the focus ring instead.
+    let to = if s.grid_bpm.text.trim().is_empty() && !s.grid_bpm.focused { to.outline(1.5, -1.0, tempo_colour()) } else { to };
     let bars = field(&s.ramp_bars, "How many bars the change takes", "bars", 38.0)
         .on_edit(|s: &mut App| &mut s.ramp_bars)
         .on_submit(|s: &mut App, _| s.set_ramp_bars())
