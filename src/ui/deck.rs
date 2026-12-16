@@ -422,6 +422,9 @@ fn ramp_tools(s: &App, change: Option<crate::grid_map::Change>, width: f32, k: &
         .build(k)
         .key("deck-ramp-to")
         .help("Type the tempo it changes to and press Return. The bars stay and the end moves to fit");
+    // A new change waits on its tempo, so the empty box is ringed in the tempo colour until
+    // it's typed in. Clicking in shows the focus ring instead.
+    let to = if s.grid_bpm.text.trim().is_empty() && !s.grid_bpm.focused { to.outline(1.5, -1.0, tempo_colour()) } else { to };
     let bars = field(&s.ramp_bars, "How many bars the change takes", "bars", 38.0)
         .on_edit(|s: &mut App| &mut s.ramp_bars)
         .on_submit(|s: &mut App, _| s.set_ramp_bars())
@@ -441,9 +444,57 @@ fn ramp_tools(s: &App, change: Option<crate::grid_map::Change>, width: f32, k: &
         .child(faint(if width < TWO_ROW_W { "over" } else { "BPM over" }.to_owned()))
         .child(bars)
         .child(faint("bars".to_owned()))
+        .children(set_button(s, change, k))
         .children((width >= TWO_ROW_W).then(|| el().w(4.0)))
         .child(remove)
         .children(change.map(|_| grid_button("deck-ramp-done", "Done", "Keep the tempo change and go back to the grid tools · Esc", k).on_press(|s: &mut App| s.close_ramp())))
+}
+
+/// Which of the tempo change's boxes hold something typed but not sent yet: the tempo, and the
+/// bars. A new change with no tempo yet has nothing to compare with, so both count.
+fn unsent(s: &App, change: Option<crate::grid_map::Change>) -> (bool, bool) {
+    let Some(c) = change else { return (true, true) };
+    let tempo = s.grid_bpm.text.trim() != format!("{:.2}", c.to);
+    let bars = s.ramp_bars.text.trim() != format!("{}", (c.end - c.start) as f64 / 4.0);
+    (tempo, bars)
+}
+
+/// SET, beside the tempo change's boxes while either holds something not sent yet, so it's
+/// plain that typing alone doesn't change anything. It does what Return in that box does.
+fn set_button(s: &App, change: Option<crate::grid_map::Change>, k: &Kit) -> Option<El> {
+    let (tempo, bars) = unsent(s, change);
+    if !tempo && !bars {
+        return None;
+    }
+    let ink = if crate::waveform::light() { Color::WHITE } else { oklch(0.2, 0.02, 165.0) };
+    let b = row()
+        .key("deck-ramp-set")
+        .h(PAD.1)
+        .px(7.0)
+        .radius(5.0)
+        .center()
+        .role("button")
+        .focusable(true)
+        .cursor(rune::Cursor::Pointer)
+        .fill(tempo_colour())
+        .label("Set the tempo change to what's typed")
+        .help("Set the tempo change to what's typed · Return")
+        .child(text("SET").font(k.ty.small_medium).color(ink));
+    Some(k.interactive(b).on_press(move |s: &mut App| {
+        // A new change takes its bars along with its tempo; an existing one sends each box that
+        // changed, the tempo first.
+        let change = s.grid_edit.as_ref().and_then(crate::grid_edit::GridEdit::ramp_change);
+        let (tempo, bars) = unsent(s, change);
+        // Setting the tempo fills both boxes from the grid again, so the bars typed are kept.
+        let typed_bars = s.ramp_bars.clone();
+        if tempo {
+            s.set_ramp_tempo();
+        }
+        if bars && change.is_some() {
+            s.ramp_bars = typed_bars;
+            s.set_ramp_bars();
+        }
+    }))
 }
 
 const VOLUME_W: f32 = 72.0;
